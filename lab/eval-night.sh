@@ -443,10 +443,11 @@ check() {
   # Every part of the product is up: the three servers and Postgres.
   need kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" rollout status deploy "$RELEASE-mcp-observe" "$RELEASE-mcp-probe" "$RELEASE-mcp-disrupt" --timeout=30s
   need kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" rollout status statefulset "$RELEASE-postgresql" --timeout=30s
-  # The orchestrator image is on the control-plane, where the Job runs.
+  # The orchestrator image is on the control-plane, where the Job runs. containerd names an image loaded
+  # without a registry docker.io/library/<name>, so any tag ending in /<image> is the same image.
   local image
   image="$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get cronjob "$RELEASE-orchestrator" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')"
-  need sh -c "docker exec chaos-lab-control-plane crictl images -o json | jq -e --arg i '$image' '[.images[].repoTags[]] | any(. == \$i or . == (\"docker.io/\" + \$i))'"
+  need sh -c "docker exec chaos-lab-control-plane crictl images -o json | jq -e --arg i '$image' '[.images[].repoTags[]] | any(. == \$i or endswith(\"/\" + \$i))'"
   need sql "SELECT 1"
   need [ "$(pending_undos)" = "0" ]
   need [ "$(sql "SELECT count(*) FROM runs WHERE status = 'running'")" = "0" ]
