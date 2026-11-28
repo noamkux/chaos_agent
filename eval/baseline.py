@@ -1,6 +1,6 @@
 """Fixed experiments without the model, through the same runner and judge as the agent (ADR-0032).
 
-Three plans:
+Three plans, and undo:
 - baseline: what a script would run, within the agent's budget: one pod deleted of every workload that is
   not protected, then a lost node failure of every zone. The workloads and zones come from the observe
   server, so the plan fits any application, not only the lab's.
@@ -12,6 +12,8 @@ Three plans:
   is home slow after a pod is deleted because the application depends on it, or because the new pod
   takes CPU from a lab whose nodes share one laptop (deleting the pod of emailservice, which home does
   not call)?
+- undo: no experiments; only the undos an interrupted run left pending, run at once instead of at the
+  next run's start (lab/eval-night.sh, before switching apps or after stopping a run at its deadline).
 
 Every plan is a run of its own in the database, with model "baseline" or "verify", so eval/score.py scores
 it like any run. Usage, from the repository root, with lab/dev.sh up and its PG* variables:
@@ -125,7 +127,7 @@ def report(result):
 
 async def main(argv=None):
     parser = argparse.ArgumentParser(description="Fixed experiments without the model (ADR-0032).")
-    parser.add_argument("plan", choices=["baseline", "verify", "checks"])
+    parser.add_argument("plan", choices=["baseline", "verify", "checks", "undo"])
     parser.add_argument("--app-dir", type=Path, default=APP_DIR)
     parser.add_argument("--all-journeys", action="store_true",
                         help="measure every journey of target.yaml in every experiment, as the agent does")
@@ -145,7 +147,9 @@ async def main(argv=None):
             if missing:
                 raise RuntimeError(f"server tools missing: {sorted(missing)}")
             await undo.restore_pending(conn, run_id, tools, scope)
-            if args.plan in ("verify", "checks"):
+            if args.plan == "undo":
+                plan = []
+            elif args.plan in ("verify", "checks"):
                 plan = verify_plan(scope[0]) if args.plan == "verify" else checks_plan(scope[0])
                 if args.only:
                     plan = [e for e in plan if e["action"]["name"] == args.only]

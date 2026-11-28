@@ -43,6 +43,7 @@ WARNING_STEPS = {"read_tools_missing"}
 PRICES = {
     "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50),
+    "claude-opus-5-5": (4.00, 20.00, 0.20, 5.00),
 }
 LONG_PROMPT = {"claude-haiku-5-5": (100_000, 5)}
 
