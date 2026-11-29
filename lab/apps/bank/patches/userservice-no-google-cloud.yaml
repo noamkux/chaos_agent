@@ -1,0 +1,13 @@
+# Upstream sends traces and metrics to Google Cloud (Cloud Trace, Cloud Monitoring), and the service fails
+# to start without Google credentials. Off in the lab: env is merged by name, so only these change.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: userservice
+spec:
+  template:
+    spec:
+      containers:
+        - name: userservice
+          env:
+            - {name: ENABLE_TRACING, value: "false"}

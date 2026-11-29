@@ -40,7 +40,9 @@ journeys:
 
 steady_state:
   success_rate: 0.99
-  p95_ms: 1000
+  # A login takes about 1.0 to 1.1 s here (measured 2026-11-29, ten logins): userservice hashes the
+  # password with bcrypt, then the home page reads three services. Twice that is slow.
+  p95_ms: 2000
 
 measurement:
   # Every login hashes a password (bcrypt) in userservice: one new user a second per journey is enough.

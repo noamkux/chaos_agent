@@ -15,3 +15,9 @@ patches:
       kind: Deployment
       metadata:
         name: loadgenerator
+  - path: patches/balancereader-no-google-cloud.yaml
+  - path: patches/contacts-no-google-cloud.yaml
+  - path: patches/frontend-no-google-cloud.yaml
+  - path: patches/ledgerwriter-no-google-cloud.yaml
+  - path: patches/transactionhistory-no-google-cloud.yaml
+  - path: patches/userservice-no-google-cloud.yaml
