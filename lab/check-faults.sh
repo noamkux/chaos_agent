@@ -79,11 +79,16 @@ result() {   # name ok detail
 
 nettest_pod() { kubectl -n "$NS" get pod -l app=nettest -o jsonpath='{.items[0].metadata.name}'; }
 in_nettest() { kubectl -n "$NS" exec "$(nettest_pod)" -- "$@"; }
-# Seconds for one request to frontend through its Service, or "fail".
+# Seconds for one request to frontend through its Service, or "fail" when it did not complete in 5 s
+# (curl prints its time even then, so only its exit status tells).
 through_service() {
-  in_nettest curl -s -o /dev/null --max-time 5 -w '%{time_total}' "http://frontend:80/" 2>/dev/null || echo fail
+  local t
+  t="$(in_nettest curl -s -o /dev/null --max-time 5 -w '%{time_total}' "http://frontend:80/" 2>/dev/null)" && echo "$t" || echo fail
 }
 slower_than() { [ "$1" != fail ] && awk -v t="$1" -v m="$2" 'BEGIN { exit !(t >= m) }'; }
+# A delay acted: the request took at least that long, or so long that it did not complete (frontend's
+# home page makes about ten calls, each delayed).
+delayed() { [ "$1" = fail ] || slower_than "$1" "$2"; }
 # CPU cores nettest's container used over 5 seconds, from its cgroup.
 cpu_cores() {
   local a b
@@ -92,6 +97,7 @@ cpu_cores() {
   b="$(in_nettest sh -c "awk '/usage_usec/ {print \$2}' /sys/fs/cgroup/cpu.stat")"
   awk -v a="$a" -v b="$b" 'BEGIN { printf "%.2f", (b - a) / 5000000 }'
 }
+image() { kubectl -n "$NS" get pod -l app=nettest -o jsonpath='{.items[0].spec.containers[0].image}'; }
 restarts() { kubectl -n "$NS" get pod -l app=nettest -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}'; }
 ready() { kubectl -n "$NS" get pod -l app=nettest -o jsonpath='{.items[0].status.containerStatuses[0].ready}'; }
 
@@ -111,24 +117,24 @@ echo
 
 # 1. A delay limited by to, through the Service: the case that did nothing with direction to.
 if f="$(create nettest network '{"action": "delay", "latency": "1000ms"}' frontend)"; then
-  t="$(through_service)"; slower_than "$t" 1.0 && ok=ok || ok=no
+  t="$(through_service)"; delayed "$t" 1.0 && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no; after="$(through_service)"
   slower_than "$after" 1.0 && ok=no
-  result "network delay, to frontend" "$ok" "${t}s with it, ${after}s after"
+  result "network delay, to frontend" "$ok" "$t with it, $after after"
 else result "network delay, to frontend" no "not created, see above"; fi
 # 2. A delay of every reply of a workload, no to.
 if f="$(create frontend network '{"action": "delay", "latency": "1000ms"}')"; then
-  t="$(through_service)"; slower_than "$t" 1.0 && ok=ok || ok=no
+  t="$(through_service)"; delayed "$t" 1.0 && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no; after="$(through_service)"
   slower_than "$after" 1.0 && ok=no
-  result "network delay, every reply of frontend" "$ok" "${t}s with it, ${after}s after"
+  result "network delay, every reply of frontend" "$ok" "$t with it, $after after"
 else result "network delay, every reply of frontend" no "not created, see above"; fi
 # 3. A partition: the request does not get through.
 if f="$(create nettest network '{"action": "partition"}' frontend)"; then
   t="$(through_service)"; [ "$t" = fail ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no; after="$(through_service)"
   [ "$after" = fail ] && ok=no
-  result "network partition, to frontend" "$ok" "$t with it, ${after}s after"
+  result "network partition, to frontend" "$ok" "$t with it, $after after"
 else result "network partition, to frontend" no "not created, see above"; fi
 # 4. Packet loss: retransmits make requests slow, or fail.
 if f="$(create nettest network '{"action": "loss", "loss": 50}' frontend)"; then
@@ -156,14 +162,16 @@ if f="$(create nettest stress '{"memory_workers": 1, "memory_mb": 128}')"; then
   delete "$f"; gone "$f" || ok=no
   result "stress, 128 MB of memory" "$ok" "${grown} MB more with it"
 else result "stress, 128 MB of memory" no "not created, see above"; fi
-# 7. Pod failure: the pod stops being ready and comes back after the fault is deleted.
+# 7. Pod failure: Chaos Mesh swaps the container's image for a pause image, so the process is gone (a
+# workload with a readiness probe also stops being ready; nettest has none), and puts it back after.
+image0="$(image)"
 if f="$(create nettest pod '{"action": "failure", "pods": "one"}')"; then
-  for _ in $(seq 1 10); do [ "$(ready)" = false ] && break; sleep 2; done
-  r="$(ready)"; [ "$r" = false ] && ok=ok || ok=no
+  for _ in $(seq 1 10); do [ "$(image)" != "$image0" ] && break; sleep 2; done
+  during="$(image)"; [ "$during" != "$image0" ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no
-  for _ in $(seq 1 30); do [ "$(ready)" = true ] && break; sleep 2; done
-  [ "$(ready)" = true ] || ok=no
-  result "pod failure" "$ok" "ready=$r with it, ready=$(ready) after"
+  for _ in $(seq 1 30); do [ "$(image)" = "$image0" ] && [ "$(ready)" = true ] && break; sleep 2; done
+  [ "$(image)" = "$image0" ] && [ "$(ready)" = true ] || ok=no
+  result "pod failure" "$ok" "image $during with it, $(image) after"
 else result "pod failure" no "not created, see above"; fi
 # 8. Container kill: the container restarts in place.
 r0="$(restarts)"
