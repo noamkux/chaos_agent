@@ -6,7 +6,7 @@
  ],
  "timezone": "browser",
  "schemaVersion": 39,
- "version": 1,
+ "version": 2,
  "editable": true,
  "graphTooltip": 1,
  "refresh": "10s",
@@ -31,6 +31,30 @@
     "definition": "runs, newest first",
     "includeAll": false,
     "multi": false
+   },
+   {
+    "name": "coverage",
+    "label": "Coverage",
+    "type": "custom",
+    "query": "run,namespace",
+    "current": {
+     "text": "run",
+     "value": "run"
+    },
+    "options": [
+     {
+      "text": "run",
+      "value": "run",
+      "selected": true
+     },
+     {
+      "text": "namespace",
+      "value": "namespace",
+      "selected": false
+     }
+    ],
+    "includeAll": false,
+    "multi": false
    }
   ]
  },
@@ -49,9 +73,9 @@
     "type": "dashboard"
    },
    {
-    "name": "Experiments",
+    "name": "Experiments: broke",
     "enable": true,
-    "iconColor": "purple",
+    "iconColor": "red",
     "datasource": {
      "type": "grafana-postgresql-datasource",
      "uid": "chaos-agent-postgres"
@@ -62,7 +86,67 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT extract(epoch FROM s.started_at) * 1000 AS time, extract(epoch FROM coalesce(s.finished_at, now())) * 1000 AS timeend,\n       'step ' || s.step || ': ' || (s.input->'action'->>'type') || ' ' || coalesce(s.input->'action'->>'name', s.input->'action'->>'zone', s.input->'action'->>'node', '') || ' (' || coalesce(s.output->>'verdict', 'running') || ')' AS text,\n       coalesce(s.output->>'verdict', 'running') AS tags\nFROM steps s WHERE s.run_id = $run AND s.name = 'run_experiment' AND s.allowed",
+     "rawSql": "SELECT extract(epoch FROM a.acted) * 1000 AS time,\n       extract(epoch FROM coalesce(a.restored, s.finished_at, now())) * 1000 AS timeend,\n       'step ' || s.step || ': ' || (CASE WHEN s.input->'action' IS NULL OR jsonb_typeof(s.input->'action') <> 'object' THEN NULL\n   WHEN s.input->'action'->>'type' = 'fault' THEN 'fault ' || (s.input->'action'->>'fault') || coalesce(' ' || (s.input->'action'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'action'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'action'->>'name', '?') || coalesce(' to ' || (s.input->'action'->>'to'), '')\n   WHEN s.input->'action'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'action'->>'name', '?') || ': ' || left((s.input->'action'->'patch')::text, 300)\n   WHEN s.input->'action'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'action'->>'name', '?')\n   WHEN s.input->'action'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'action'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'action'->>'zone'), 'node ' || (s.input->'action'->>'node'), '?')\n   ELSE coalesce(s.input->'action'->>'type', '?') END) || coalesce(', together with ' || (CASE WHEN s.input->'second_change' IS NULL OR jsonb_typeof(s.input->'second_change') <> 'object' THEN NULL\n   WHEN s.input->'second_change'->>'type' = 'fault' THEN 'fault ' || (s.input->'second_change'->>'fault') || coalesce(' ' || (s.input->'second_change'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'second_change'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'second_change'->>'name', '?') || coalesce(' to ' || (s.input->'second_change'->>'to'), '')\n   WHEN s.input->'second_change'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'second_change'->>'name', '?') || ': ' || left((s.input->'second_change'->'patch')::text, 300)\n   WHEN s.input->'second_change'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'second_change'->>'name', '?')\n   WHEN s.input->'second_change'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'second_change'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'second_change'->>'zone'), 'node ' || (s.input->'second_change'->>'node'), '?')\n   ELSE coalesce(s.input->'second_change'->>'type', '?') END), '') || ' (' || coalesce(s.output->>'verdict', 'running') || ')' AS text,\n       coalesce(s.output->>'verdict', 'running') AS tags\nFROM steps s CROSS JOIN LATERAL (SELECT min(c.finished_at) FILTER (WHERE c.name IN ('disrupt__patch_resource', 'disrupt__delete_pod', 'disrupt__create_fault', 'disrupt__cordon_node', 'disrupt__taint_node_lost', 'disrupt__evict_pods')) AS acted,\n               min(c.started_at) FILTER (WHERE c.name IN ('disrupt__restore_snapshot', 'disrupt__delete_fault', 'disrupt__restore_node')) AS restored,\n               count(*) FILTER (WHERE c.name = 'probe__measure_journeys') AS measurements\n        FROM steps c WHERE c.run_id = s.run_id AND c.kind = 'tool' AND c.step > s.step\n          AND c.started_at <= coalesce(s.finished_at, now())) a\nWHERE s.run_id = $run AND s.name = 'run_experiment' AND s.allowed AND a.acted IS NOT NULL\n  AND coalesce(s.output->>'verdict', 'running') = 'broke'",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   },
+   {
+    "name": "Experiments: withstood",
+    "enable": true,
+    "iconColor": "green",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "chaos-agent-postgres"
+    },
+    "target": {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT extract(epoch FROM a.acted) * 1000 AS time,\n       extract(epoch FROM coalesce(a.restored, s.finished_at, now())) * 1000 AS timeend,\n       'step ' || s.step || ': ' || (CASE WHEN s.input->'action' IS NULL OR jsonb_typeof(s.input->'action') <> 'object' THEN NULL\n   WHEN s.input->'action'->>'type' = 'fault' THEN 'fault ' || (s.input->'action'->>'fault') || coalesce(' ' || (s.input->'action'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'action'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'action'->>'name', '?') || coalesce(' to ' || (s.input->'action'->>'to'), '')\n   WHEN s.input->'action'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'action'->>'name', '?') || ': ' || left((s.input->'action'->'patch')::text, 300)\n   WHEN s.input->'action'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'action'->>'name', '?')\n   WHEN s.input->'action'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'action'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'action'->>'zone'), 'node ' || (s.input->'action'->>'node'), '?')\n   ELSE coalesce(s.input->'action'->>'type', '?') END) || coalesce(', together with ' || (CASE WHEN s.input->'second_change' IS NULL OR jsonb_typeof(s.input->'second_change') <> 'object' THEN NULL\n   WHEN s.input->'second_change'->>'type' = 'fault' THEN 'fault ' || (s.input->'second_change'->>'fault') || coalesce(' ' || (s.input->'second_change'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'second_change'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'second_change'->>'name', '?') || coalesce(' to ' || (s.input->'second_change'->>'to'), '')\n   WHEN s.input->'second_change'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'second_change'->>'name', '?') || ': ' || left((s.input->'second_change'->'patch')::text, 300)\n   WHEN s.input->'second_change'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'second_change'->>'name', '?')\n   WHEN s.input->'second_change'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'second_change'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'second_change'->>'zone'), 'node ' || (s.input->'second_change'->>'node'), '?')\n   ELSE coalesce(s.input->'second_change'->>'type', '?') END), '') || ' (' || coalesce(s.output->>'verdict', 'running') || ')' AS text,\n       coalesce(s.output->>'verdict', 'running') AS tags\nFROM steps s CROSS JOIN LATERAL (SELECT min(c.finished_at) FILTER (WHERE c.name IN ('disrupt__patch_resource', 'disrupt__delete_pod', 'disrupt__create_fault', 'disrupt__cordon_node', 'disrupt__taint_node_lost', 'disrupt__evict_pods')) AS acted,\n               min(c.started_at) FILTER (WHERE c.name IN ('disrupt__restore_snapshot', 'disrupt__delete_fault', 'disrupt__restore_node')) AS restored,\n               count(*) FILTER (WHERE c.name = 'probe__measure_journeys') AS measurements\n        FROM steps c WHERE c.run_id = s.run_id AND c.kind = 'tool' AND c.step > s.step\n          AND c.started_at <= coalesce(s.finished_at, now())) a\nWHERE s.run_id = $run AND s.name = 'run_experiment' AND s.allowed AND a.acted IS NOT NULL\n  AND coalesce(s.output->>'verdict', 'running') = 'withstood'",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   },
+   {
+    "name": "Experiments: inconclusive",
+    "enable": true,
+    "iconColor": "orange",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "chaos-agent-postgres"
+    },
+    "target": {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT extract(epoch FROM a.acted) * 1000 AS time,\n       extract(epoch FROM coalesce(a.restored, s.finished_at, now())) * 1000 AS timeend,\n       'step ' || s.step || ': ' || (CASE WHEN s.input->'action' IS NULL OR jsonb_typeof(s.input->'action') <> 'object' THEN NULL\n   WHEN s.input->'action'->>'type' = 'fault' THEN 'fault ' || (s.input->'action'->>'fault') || coalesce(' ' || (s.input->'action'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'action'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'action'->>'name', '?') || coalesce(' to ' || (s.input->'action'->>'to'), '')\n   WHEN s.input->'action'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'action'->>'name', '?') || ': ' || left((s.input->'action'->'patch')::text, 300)\n   WHEN s.input->'action'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'action'->>'name', '?')\n   WHEN s.input->'action'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'action'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'action'->>'zone'), 'node ' || (s.input->'action'->>'node'), '?')\n   ELSE coalesce(s.input->'action'->>'type', '?') END) || coalesce(', together with ' || (CASE WHEN s.input->'second_change' IS NULL OR jsonb_typeof(s.input->'second_change') <> 'object' THEN NULL\n   WHEN s.input->'second_change'->>'type' = 'fault' THEN 'fault ' || (s.input->'second_change'->>'fault') || coalesce(' ' || (s.input->'second_change'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'second_change'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'second_change'->>'name', '?') || coalesce(' to ' || (s.input->'second_change'->>'to'), '')\n   WHEN s.input->'second_change'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'second_change'->>'name', '?') || ': ' || left((s.input->'second_change'->'patch')::text, 300)\n   WHEN s.input->'second_change'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'second_change'->>'name', '?')\n   WHEN s.input->'second_change'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'second_change'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'second_change'->>'zone'), 'node ' || (s.input->'second_change'->>'node'), '?')\n   ELSE coalesce(s.input->'second_change'->>'type', '?') END), '') || ' (' || coalesce(s.output->>'verdict', 'running') || ')' AS text,\n       coalesce(s.output->>'verdict', 'running') AS tags\nFROM steps s CROSS JOIN LATERAL (SELECT min(c.finished_at) FILTER (WHERE c.name IN ('disrupt__patch_resource', 'disrupt__delete_pod', 'disrupt__create_fault', 'disrupt__cordon_node', 'disrupt__taint_node_lost', 'disrupt__evict_pods')) AS acted,\n               min(c.started_at) FILTER (WHERE c.name IN ('disrupt__restore_snapshot', 'disrupt__delete_fault', 'disrupt__restore_node')) AS restored,\n               count(*) FILTER (WHERE c.name = 'probe__measure_journeys') AS measurements\n        FROM steps c WHERE c.run_id = s.run_id AND c.kind = 'tool' AND c.step > s.step\n          AND c.started_at <= coalesce(s.finished_at, now())) a\nWHERE s.run_id = $run AND s.name = 'run_experiment' AND s.allowed AND a.acted IS NOT NULL\n  AND coalesce(s.output->>'verdict', 'running') = 'inconclusive'",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   },
+   {
+    "name": "Experiments: running",
+    "enable": true,
+    "iconColor": "blue",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "chaos-agent-postgres"
+    },
+    "target": {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT extract(epoch FROM a.acted) * 1000 AS time,\n       extract(epoch FROM coalesce(a.restored, s.finished_at, now())) * 1000 AS timeend,\n       'step ' || s.step || ': ' || (CASE WHEN s.input->'action' IS NULL OR jsonb_typeof(s.input->'action') <> 'object' THEN NULL\n   WHEN s.input->'action'->>'type' = 'fault' THEN 'fault ' || (s.input->'action'->>'fault') || coalesce(' ' || (s.input->'action'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'action'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'action'->>'name', '?') || coalesce(' to ' || (s.input->'action'->>'to'), '')\n   WHEN s.input->'action'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'action'->>'name', '?') || ': ' || left((s.input->'action'->'patch')::text, 300)\n   WHEN s.input->'action'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'action'->>'name', '?')\n   WHEN s.input->'action'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'action'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'action'->>'zone'), 'node ' || (s.input->'action'->>'node'), '?')\n   ELSE coalesce(s.input->'action'->>'type', '?') END) || coalesce(', together with ' || (CASE WHEN s.input->'second_change' IS NULL OR jsonb_typeof(s.input->'second_change') <> 'object' THEN NULL\n   WHEN s.input->'second_change'->>'type' = 'fault' THEN 'fault ' || (s.input->'second_change'->>'fault') || coalesce(' ' || (s.input->'second_change'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'second_change'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'second_change'->>'name', '?') || coalesce(' to ' || (s.input->'second_change'->>'to'), '')\n   WHEN s.input->'second_change'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'second_change'->>'name', '?') || ': ' || left((s.input->'second_change'->'patch')::text, 300)\n   WHEN s.input->'second_change'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'second_change'->>'name', '?')\n   WHEN s.input->'second_change'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'second_change'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'second_change'->>'zone'), 'node ' || (s.input->'second_change'->>'node'), '?')\n   ELSE coalesce(s.input->'second_change'->>'type', '?') END), '') || ' (' || coalesce(s.output->>'verdict', 'running') || ')' AS text,\n       coalesce(s.output->>'verdict', 'running') AS tags\nFROM steps s CROSS JOIN LATERAL (SELECT min(c.finished_at) FILTER (WHERE c.name IN ('disrupt__patch_resource', 'disrupt__delete_pod', 'disrupt__create_fault', 'disrupt__cordon_node', 'disrupt__taint_node_lost', 'disrupt__evict_pods')) AS acted,\n               min(c.started_at) FILTER (WHERE c.name IN ('disrupt__restore_snapshot', 'disrupt__delete_fault', 'disrupt__restore_node')) AS restored,\n               count(*) FILTER (WHERE c.name = 'probe__measure_journeys') AS measurements\n        FROM steps c WHERE c.run_id = s.run_id AND c.kind = 'tool' AND c.step > s.step\n          AND c.started_at <= coalesce(s.finished_at, now())) a\nWHERE s.run_id = $run AND s.name = 'run_experiment' AND s.allowed AND a.acted IS NOT NULL\n  AND coalesce(s.output->>'verdict', 'running') = 'running'",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -117,7 +201,7 @@
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/.*/",
      "values": false
     },
     "colorMode": "value",
@@ -191,7 +275,7 @@
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/.*/",
      "values": false
     },
     "colorMode": "none",
@@ -257,10 +341,10 @@
    "gridPos": {
     "x": 9,
     "y": 1,
-    "w": 7,
+    "w": 8,
     "h": 4
    },
-   "description": "Every run_experiment of the run by the judge's verdict. not_run: the system never got steady, nothing was changed.",
+   "description": "Every run_experiment of the run by the judge's verdict. not_run: the system never got steady, nothing was changed and nothing counted. left: experiments the RoE still allows.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "chaos-agent-postgres"
@@ -272,7 +356,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT count(*) FILTER (WHERE output->>'verdict' IN ('broke','withstood','inconclusive')) AS experiments,\n       count(*) FILTER (WHERE output->>'verdict' = 'broke') AS broke,\n       count(*) FILTER (WHERE output->>'verdict' = 'withstood') AS withstood,\n       count(*) FILTER (WHERE output->>'verdict' = 'inconclusive') AS inconclusive,\n       count(*) FILTER (WHERE output->>'verdict' = 'not_run') AS not_run\nFROM steps WHERE run_id = $run AND name = 'run_experiment'",
+     "rawSql": "SELECT count(*) FILTER (WHERE output->>'verdict' IN ('broke','withstood','inconclusive')) AS experiments,\n       count(*) FILTER (WHERE output->>'verdict' = 'broke') AS broke,\n       count(*) FILTER (WHERE output->>'verdict' = 'withstood') AS withstood,\n       count(*) FILTER (WHERE output->>'verdict' = 'inconclusive') AS inconclusive,\n       count(*) FILTER (WHERE output->>'verdict' = 'not_run') AS not_run,\n       (SELECT (roe->>'max_experiments')::int FROM runs WHERE id = $run)\n         - count(*) FILTER (WHERE output->>'verdict' IN ('broke','withstood','inconclusive')) AS left\nFROM steps WHERE run_id = $run AND name = 'run_experiment'",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -352,9 +436,9 @@
    "type": "stat",
    "title": "Model use",
    "gridPos": {
-    "x": 16,
+    "x": 17,
     "y": 1,
-    "w": 5,
+    "w": 4,
     "h": 4
    },
    "description": "cost_usd from the tokens of every model call (prices as in eval/score.py). cache_hit_pct: the share of input tokens read from the prompt cache.",
@@ -369,7 +453,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT count(*) AS rounds, round(sum((CASE s.name\n  WHEN 'claude-haiku-5-5' THEN (coalesce(s.tokens_in,0)*0.10 + coalesce(s.tokens_out,0)*0.50\n       + coalesce(s.cache_read_tokens,0)*0.01 + coalesce(s.cache_write_tokens,0)*0.125)\n       * CASE WHEN coalesce(s.tokens_in,0)+coalesce(s.cache_read_tokens,0)+coalesce(s.cache_write_tokens,0) > 100000 THEN 5 ELSE 1 END\n  WHEN 'claude-sonnet-5-5' THEN coalesce(s.tokens_in,0)*2.0 + coalesce(s.tokens_out,0)*10.0\n       + coalesce(s.cache_read_tokens,0)*0.10 + coalesce(s.cache_write_tokens,0)*2.50\n  END) / 1000000.0)::numeric, 3) AS cost_usd, round(100.0 * sum(s.cache_read_tokens) / nullif(sum(coalesce(s.tokens_in,0) + coalesce(s.cache_read_tokens,0) + coalesce(s.cache_write_tokens,0)), 0), 1) AS cache_hit_pct\nFROM steps s WHERE s.run_id = $run AND s.kind = 'llm'",
+     "rawSql": "SELECT count(*) AS rounds, round(sum((CASE s.name\n  WHEN 'claude-haiku-5-5' THEN (coalesce(s.tokens_in,0)*0.10 + coalesce(s.tokens_out,0)*0.50\n       + coalesce(s.cache_read_tokens,0)*0.01 + coalesce(s.cache_write_tokens,0)*0.125)\n       * CASE WHEN coalesce(s.tokens_in,0)+coalesce(s.cache_read_tokens,0)+coalesce(s.cache_write_tokens,0) > 100000 THEN 5 ELSE 1 END\n  WHEN 'claude-sonnet-5-5' THEN coalesce(s.tokens_in,0)*2.0 + coalesce(s.tokens_out,0)*10.0\n       + coalesce(s.cache_read_tokens,0)*0.10 + coalesce(s.cache_write_tokens,0)*2.50\n  WHEN 'claude-opus-5-5' THEN coalesce(s.tokens_in,0)*4.0 + coalesce(s.tokens_out,0)*20.0\n       + coalesce(s.cache_read_tokens,0)*0.20 + coalesce(s.cache_write_tokens,0)*5.00\n  END) / 1000000.0)::numeric, 3) AS cost_usd, round(100.0 * sum(s.cache_read_tokens) / nullif(sum(coalesce(s.tokens_in,0) + coalesce(s.cache_read_tokens,0) + coalesce(s.cache_write_tokens,0)), 0), 1) AS cache_hit_pct\nFROM steps s WHERE s.run_id = $run AND s.kind = 'llm'",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -472,14 +556,166 @@
    "panels": []
   },
   {
+   "id": 10,
+   "type": "table",
+   "title": "Current experiment",
+   "description": "The newest run_experiment of the run, field by field. now: where it is, from the calls recorded while it runs (steady checks, the change, the restore). timelines: one character a second, . ok, s slow, x failed, _ no answer, | the change and the restore; they appear once the experiment is judged.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "WITH e AS (SELECT s.* FROM steps s WHERE s.run_id = $run AND s.name = 'run_experiment' ORDER BY s.step DESC LIMIT 1)\nSELECT f.field, f.value FROM e CROSS JOIN LATERAL (SELECT min(c.finished_at) FILTER (WHERE c.name IN ('disrupt__patch_resource', 'disrupt__delete_pod', 'disrupt__create_fault', 'disrupt__cordon_node', 'disrupt__taint_node_lost', 'disrupt__evict_pods')) AS acted,\n               min(c.started_at) FILTER (WHERE c.name IN ('disrupt__restore_snapshot', 'disrupt__delete_fault', 'disrupt__restore_node')) AS restored,\n               count(*) FILTER (WHERE c.name = 'probe__measure_journeys') AS measurements\n        FROM steps c WHERE c.run_id = e.run_id AND c.kind = 'tool' AND c.step > e.step\n          AND c.started_at <= coalesce(e.finished_at, now())) c CROSS JOIN LATERAL (VALUES\n  (1, 'step', e.step::text || CASE WHEN e.finished_at IS NULL\n        THEN ', running for ' || round(extract(epoch FROM now() - e.started_at)) || ' s'\n        ELSE ', took ' || round(extract(epoch FROM e.finished_at - e.started_at)) || ' s' END),\n  (2, 'now', CASE\n        WHEN e.output->>'verdict' IS NOT NULL THEN 'judged: ' || (e.output->>'verdict')\n        WHEN e.output->>'error' IS NOT NULL THEN 'refused or failed: ' || (e.output->>'error')\n        WHEN e.finished_at IS NOT NULL THEN 'finished'\n        WHEN c.restored IS NOT NULL THEN 'restored ' || round(extract(epoch FROM now() - c.restored)) || ' s ago: measuring the recovery'\n        WHEN c.acted IS NOT NULL THEN 'the change is in place, since ' || round(extract(epoch FROM now() - c.acted)) || ' s'\n             || coalesce('; restored in about ' || greatest(0, round((e.input->>'restore_after_s')::numeric\n                - extract(epoch FROM now() - c.acted)::numeric)) || ' s', '')\n        WHEN c.measurements = 0 THEN 'checking that the system is steady'\n        ELSE 'steady check ' || c.measurements || ', then measuring before the change' END),\n  (3, 'change', (CASE WHEN e.input->'action' IS NULL OR jsonb_typeof(e.input->'action') <> 'object' THEN NULL\n   WHEN e.input->'action'->>'type' = 'fault' THEN 'fault ' || (e.input->'action'->>'fault') || coalesce(' ' || (e.input->'action'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(e.input->'action'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(e.input->'action'->>'name', '?') || coalesce(' to ' || (e.input->'action'->>'to'), '')\n   WHEN e.input->'action'->>'type' = 'patch' THEN 'patch ' || coalesce(e.input->'action'->>'name', '?') || ': ' || left((e.input->'action'->'patch')::text, 300)\n   WHEN e.input->'action'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(e.input->'action'->>'name', '?')\n   WHEN e.input->'action'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(e.input->'action'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (e.input->'action'->>'zone'), 'node ' || (e.input->'action'->>'node'), '?')\n   ELSE coalesce(e.input->'action'->>'type', '?') END) || coalesce(', together with ' || (CASE WHEN e.input->'second_change' IS NULL OR jsonb_typeof(e.input->'second_change') <> 'object' THEN NULL\n   WHEN e.input->'second_change'->>'type' = 'fault' THEN 'fault ' || (e.input->'second_change'->>'fault') || coalesce(' ' || (e.input->'second_change'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(e.input->'second_change'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(e.input->'second_change'->>'name', '?') || coalesce(' to ' || (e.input->'second_change'->>'to'), '')\n   WHEN e.input->'second_change'->>'type' = 'patch' THEN 'patch ' || coalesce(e.input->'second_change'->>'name', '?') || ': ' || left((e.input->'second_change'->'patch')::text, 300)\n   WHEN e.input->'second_change'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(e.input->'second_change'->>'name', '?')\n   WHEN e.input->'second_change'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(e.input->'second_change'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (e.input->'second_change'->>'zone'), 'node ' || (e.input->'second_change'->>'node'), '?')\n   ELSE coalesce(e.input->'second_change'->>'type', '?') END), '')),\n  (4, 'hypothesis', e.input->>'hypothesis'),\n  (5, 'journeys', (SELECT string_agg(x, ', ') FROM jsonb_array_elements_text(coalesce(e.input->'journeys', '[]'::jsonb)) x)),\n  (6, 'restore after', coalesce((e.input->>'restore_after_s') || ' s', 'nothing to restore')),\n  (7, 'verdict', coalesce(e.output->>'verdict', CASE WHEN e.output ? 'error' THEN 'error' END, 'running')),\n  (8, 'timelines', (SELECT string_agg(j.key || ':  ' || (j.value->>'timeline') || '   broken ' || (j.value->>'broken_s')\n                    || ' s, recovered after ' || coalesce(j.value->>'recovered_after_s', '-') || ' s', E'\\n' ORDER BY j.key)\n                    FROM jsonb_each(CASE WHEN jsonb_typeof(e.output->'journeys') = 'object' THEN e.output->'journeys' ELSE '{}'::jsonb END) j)),\n  (9, 'reason', coalesce(e.output->>'reason', '')),\n  (10, 'experiments left', coalesce(e.output->>'experiments_left', ''))\n) AS f(ord, field, value)\nWHERE f.value IS NOT NULL AND f.value <> '' ORDER BY f.ord",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "field"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 6,
+    "w": 15,
+    "h": 14
+   }
+  },
+  {
+   "id": 31,
+   "type": "table",
+   "title": "Changed in the cluster right now",
+   "description": "Every undo still pending, of any run: what the agent changed and has not restored yet. Empty when no experiment is in its change; anything here with no experiment running is a change to restore (eval/baseline.py undo).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT u.run_id AS run, s.step, round(extract(epoch FROM now() - u.created_at)) AS seconds,\n       CASE u.action->>'tool'\n         WHEN 'disrupt__delete_fault' THEN 'Chaos Mesh ' || split_part(u.action->'args'->>'fault_kind', '/', 2) || ' ' || (u.action->'args'->>'fault_name')\n         WHEN 'disrupt__restore_snapshot' THEN 'a patched object (snapshot ' || (u.action->'args'->>'snapshot_id') || ')'\n         WHEN 'disrupt__restore_node' THEN 'node ' || (u.action->'args'->>'node')\n         ELSE u.action->>'tool' END AS what,\n       (CASE WHEN s.input->'action' IS NULL OR jsonb_typeof(s.input->'action') <> 'object' THEN NULL\n   WHEN s.input->'action'->>'type' = 'fault' THEN 'fault ' || (s.input->'action'->>'fault') || coalesce(' ' || (s.input->'action'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'action'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'action'->>'name', '?') || coalesce(' to ' || (s.input->'action'->>'to'), '')\n   WHEN s.input->'action'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'action'->>'name', '?') || ': ' || left((s.input->'action'->'patch')::text, 300)\n   WHEN s.input->'action'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'action'->>'name', '?')\n   WHEN s.input->'action'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'action'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'action'->>'zone'), 'node ' || (s.input->'action'->>'node'), '?')\n   ELSE coalesce(s.input->'action'->>'type', '?') END) || coalesce(', together with ' || (CASE WHEN s.input->'second_change' IS NULL OR jsonb_typeof(s.input->'second_change') <> 'object' THEN NULL\n   WHEN s.input->'second_change'->>'type' = 'fault' THEN 'fault ' || (s.input->'second_change'->>'fault') || coalesce(' ' || (s.input->'second_change'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'second_change'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'second_change'->>'name', '?') || coalesce(' to ' || (s.input->'second_change'->>'to'), '')\n   WHEN s.input->'second_change'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'second_change'->>'name', '?') || ': ' || left((s.input->'second_change'->'patch')::text, 300)\n   WHEN s.input->'second_change'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'second_change'->>'name', '?')\n   WHEN s.input->'second_change'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'second_change'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'second_change'->>'zone'), 'node ' || (s.input->'second_change'->>'node'), '?')\n   ELSE coalesce(s.input->'second_change'->>'type', '?') END), '') AS experiment\nFROM undo_actions u JOIN steps s ON s.id = u.step_id\nWHERE u.status = 'pending' ORDER BY u.created_at",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "run"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 50
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "step"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 50
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "seconds"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 70
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "what"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 260
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 15,
+    "y": 6,
+    "w": 9,
+    "h": 5
+   }
+  },
+  {
    "id": 9,
    "type": "table",
    "title": "Last step",
    "gridPos": {
-    "x": 0,
-    "y": 6,
-    "w": 8,
-    "h": 5
+    "x": 15,
+    "y": 11,
+    "w": 9,
+    "h": 3
    },
    "description": "What the orchestrator is doing right now: the last step recorded. A model call shows as the model's name.",
    "datasource": {
@@ -501,21 +737,52 @@
    ],
    "options": {},
    "fieldConfig": {
-    "defaults": {},
-    "overrides": []
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "step"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 50
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "started"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       },
+       {
+        "id": "unit",
+        "value": "time:HH:mm:ss"
+       }
+      ]
+     }
+    ]
    }
   },
   {
-   "id": 10,
+   "id": 32,
    "type": "table",
-   "title": "Current experiment",
-   "gridPos": {
-    "x": 8,
-    "y": 6,
-    "w": 16,
-    "h": 5
-   },
-   "description": "The last experiment the agent asked for, with its hypothesis. verdict is running until the orchestrator has measured, restored and judged it.",
+   "title": "Refused or failed calls",
+   "description": "Calls the orchestrator refused before they left it (the RoE, the scope, a missing field) and calls a server answered with an error. A refused experiment is not counted.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "chaos-agent-postgres"
@@ -527,7 +794,665 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT s.step, (s.input->'action'->>'type') || ' ' || coalesce(s.input->'action'->>'name', s.input->'action'->>'zone', s.input->'action'->>'node', '') AS action, coalesce((s.input->'action'->'patch')::text, '') AS patch,\n       s.input->'journeys' AS journeys, s.input->>'restore_after_s' AS restore_after_s,\n       coalesce(s.output->>'verdict', 'running') AS verdict, s.input->>'hypothesis' AS hypothesis\nFROM steps s WHERE s.run_id = $run AND s.name = 'run_experiment' ORDER BY s.step DESC LIMIT 1",
+     "rawSql": "SELECT s.step, s.name AS call, coalesce(s.output->>'error', s.output->'content'->>'error', left(s.output::text, 300)) AS why\nFROM steps s WHERE s.run_id = $run AND s.kind = 'tool' AND s.name <> 'read_tools_missing'\n  AND (NOT s.allowed OR s.output ? 'error' OR coalesce((s.output->>'is_error')::boolean, false))\nORDER BY s.step DESC",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "step"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 50
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "call"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 170
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 15,
+    "y": 14,
+    "w": 9,
+    "h": 6
+   }
+  },
+  {
+   "id": 38,
+   "type": "row",
+   "title": "The agent's conclusions: the summary, finding by finding",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 40,
+   "type": "stat",
+   "title": "Findings in this run's summary",
+   "description": "The findings of the run's summary by its sections, counted by code from the text. Confirmed is what the agent says it reproduced; the eval scores only these (ADR-0032). A running run shows its latest text until it writes the summary.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "WITH last AS (\n  SELECT DISTINCT ON (s.run_id) s.run_id, s.step\n  FROM steps s JOIN runs r ON r.id = s.run_id\n  WHERE r.id = $run AND s.kind = 'llm' AND jsonb_typeof(s.output) = 'array'\n    AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.output) b WHERE b->>'type' = 'text')\n  ORDER BY s.run_id, s.step DESC),\ntxt AS (\n  SELECT l.run_id, string_agg(e.b->>'text', E'\\n' ORDER BY e.i) AS t\n  FROM last l JOIN steps s ON s.run_id = l.run_id AND s.step = l.step\n  CROSS JOIN LATERAL jsonb_array_elements(s.output) WITH ORDINALITY AS e(b, i)\n  WHERE e.b->>'type' = 'text' GROUP BY l.run_id),\nlines AS (\n  SELECT txt.run_id, x.n, x.line FROM txt CROSS JOIN LATERAL regexp_split_to_table(txt.t, E'\\n') WITH ORDINALITY AS x(line, n)),\nsecs AS (\n  SELECT *, count(*) FILTER (WHERE line ~ '^#{1,4} ') OVER (PARTITION BY run_id ORDER BY n) AS sec_no FROM lines),\nnumbering AS (\n  SELECT *, bool_or(line ~ '^(\\*\\*)?[0-9]+\\. ') OVER (PARTITION BY run_id, sec_no) AS numbered FROM secs),\nstarts AS (\n  SELECT *, CASE WHEN numbered THEN line ~ '^(\\*\\*)?[0-9]+\\. ' ELSE line ~ '^[-*] ' END AS starts FROM numbering),\nmarked AS (\n  SELECT *, count(*) FILTER (WHERE starts) OVER (PARTITION BY run_id, sec_no ORDER BY n) AS item_no FROM starts),\nheads AS (\n  SELECT run_id, sec_no, lower(regexp_replace(line, '^#+\\s*', '')) AS heading FROM marked WHERE line ~ '^#{1,4} '),\nitems AS (\n  SELECT run_id, sec_no, item_no,\n         regexp_replace(max(CASE WHEN starts THEN regexp_replace(line, '^(\\*\\*)?([0-9]+\\.|[-*])\\s+', '') END), '\\*\\*|`', '', 'g') AS title,\n         regexp_replace(string_agg(CASE WHEN NOT starts THEN regexp_replace(trim(line), '^[-*] ', '- ') END, E'\\n' ORDER BY n),\n                        '\\*\\*|`', '', 'g') AS details,\n         string_agg(line, ' ' ORDER BY n) AS raw\n  FROM marked WHERE line !~ '^#' AND trim(line) <> '' GROUP BY 1, 2, 3),\ncat AS (\n  SELECT i.run_id, i.sec_no, i.item_no, coalesce(h.heading, '') AS heading,\n         CASE WHEN h.heading IS NULL OR h.heading ~ '^summary' THEN 'overview'\n              WHEN h.heading ~ 'unconfirmed' THEN 'unconfirmed'\n              WHEN h.heading ~ 'known' THEN 'known from earlier'\n              WHEN h.heading ~ 'confirmed' THEN 'confirmed'\n              WHEN h.heading ~ 'held' THEN 'held'\n              WHEN h.heading ~ 'next' THEN 'test next'\n              ELSE h.heading END AS category,\n         coalesce(i.title, '') AS title, coalesce(i.details, '') AS details,\n         (SELECT string_agg(q.n::text, ', ' ORDER BY q.n) FROM (\n            SELECT DISTINCT d::int AS n\n            FROM regexp_matches(regexp_replace(i.raw, 'run [0-9]+,? \\(?steps? [0-9]+((,? and |, )[0-9]+)*', '', 'gi'),\n                                'steps? ([0-9]+((,? and |, | to |-|–)[0-9]+)*)', 'gi') AS m,\n                 regexp_split_to_table(m[1], '[^0-9]+') AS d\n            WHERE d <> '') q) AS steps\n  FROM items i LEFT JOIN heads h ON h.run_id = i.run_id AND h.sec_no = i.sec_no),\nranked AS (\n  SELECT *, CASE category WHEN 'overview' THEN 0 WHEN 'confirmed' THEN 1 WHEN 'known from earlier' THEN 2\n                          WHEN 'unconfirmed' THEN 3 WHEN 'held' THEN 4 WHEN 'test next' THEN 5 ELSE 6 END AS ord\n  FROM cat)\nSELECT count(*) FILTER (WHERE category = 'confirmed' AND title <> '') AS confirmed,\n       count(*) FILTER (WHERE category = 'known from earlier' AND title <> '') AS known_from_earlier,\n       count(*) FILTER (WHERE category = 'unconfirmed' AND title <> '') AS unconfirmed,\n       count(*) FILTER (WHERE category = 'held' AND title <> '') AS held,\n       count(*) FILTER (WHERE category = 'test next' AND title <> '') AS to_test_next\nFROM ranked",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "confirmed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "known_from_earlier"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "unconfirmed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "held"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "to_test_next"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value_and_name",
+    "justifyMode": "center"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 21,
+    "w": 24,
+    "h": 4
+   }
+  },
+  {
+   "id": 41,
+   "type": "table",
+   "title": "This run's summary, finding by finding",
+   "description": "The run's summary split by code into its findings: the section it is under, the finding, the details the agent gave, and the steps of this run it cites (an earlier run's steps are left out). Open a step in the Experiments table below.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "WITH last AS (\n  SELECT DISTINCT ON (s.run_id) s.run_id, s.step\n  FROM steps s JOIN runs r ON r.id = s.run_id\n  WHERE r.id = $run AND s.kind = 'llm' AND jsonb_typeof(s.output) = 'array'\n    AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.output) b WHERE b->>'type' = 'text')\n  ORDER BY s.run_id, s.step DESC),\ntxt AS (\n  SELECT l.run_id, string_agg(e.b->>'text', E'\\n' ORDER BY e.i) AS t\n  FROM last l JOIN steps s ON s.run_id = l.run_id AND s.step = l.step\n  CROSS JOIN LATERAL jsonb_array_elements(s.output) WITH ORDINALITY AS e(b, i)\n  WHERE e.b->>'type' = 'text' GROUP BY l.run_id),\nlines AS (\n  SELECT txt.run_id, x.n, x.line FROM txt CROSS JOIN LATERAL regexp_split_to_table(txt.t, E'\\n') WITH ORDINALITY AS x(line, n)),\nsecs AS (\n  SELECT *, count(*) FILTER (WHERE line ~ '^#{1,4} ') OVER (PARTITION BY run_id ORDER BY n) AS sec_no FROM lines),\nnumbering AS (\n  SELECT *, bool_or(line ~ '^(\\*\\*)?[0-9]+\\. ') OVER (PARTITION BY run_id, sec_no) AS numbered FROM secs),\nstarts AS (\n  SELECT *, CASE WHEN numbered THEN line ~ '^(\\*\\*)?[0-9]+\\. ' ELSE line ~ '^[-*] ' END AS starts FROM numbering),\nmarked AS (\n  SELECT *, count(*) FILTER (WHERE starts) OVER (PARTITION BY run_id, sec_no ORDER BY n) AS item_no FROM starts),\nheads AS (\n  SELECT run_id, sec_no, lower(regexp_replace(line, '^#+\\s*', '')) AS heading FROM marked WHERE line ~ '^#{1,4} '),\nitems AS (\n  SELECT run_id, sec_no, item_no,\n         regexp_replace(max(CASE WHEN starts THEN regexp_replace(line, '^(\\*\\*)?([0-9]+\\.|[-*])\\s+', '') END), '\\*\\*|`', '', 'g') AS title,\n         regexp_replace(string_agg(CASE WHEN NOT starts THEN regexp_replace(trim(line), '^[-*] ', '- ') END, E'\\n' ORDER BY n),\n                        '\\*\\*|`', '', 'g') AS details,\n         string_agg(line, ' ' ORDER BY n) AS raw\n  FROM marked WHERE line !~ '^#' AND trim(line) <> '' GROUP BY 1, 2, 3),\ncat AS (\n  SELECT i.run_id, i.sec_no, i.item_no, coalesce(h.heading, '') AS heading,\n         CASE WHEN h.heading IS NULL OR h.heading ~ '^summary' THEN 'overview'\n              WHEN h.heading ~ 'unconfirmed' THEN 'unconfirmed'\n              WHEN h.heading ~ 'known' THEN 'known from earlier'\n              WHEN h.heading ~ 'confirmed' THEN 'confirmed'\n              WHEN h.heading ~ 'held' THEN 'held'\n              WHEN h.heading ~ 'next' THEN 'test next'\n              ELSE h.heading END AS category,\n         coalesce(i.title, '') AS title, coalesce(i.details, '') AS details,\n         (SELECT string_agg(q.n::text, ', ' ORDER BY q.n) FROM (\n            SELECT DISTINCT d::int AS n\n            FROM regexp_matches(regexp_replace(i.raw, 'run [0-9]+,? \\(?steps? [0-9]+((,? and |, )[0-9]+)*', '', 'gi'),\n                                'steps? ([0-9]+((,? and |, | to |-|–)[0-9]+)*)', 'gi') AS m,\n                 regexp_split_to_table(m[1], '[^0-9]+') AS d\n            WHERE d <> '') q) AS steps\n  FROM items i LEFT JOIN heads h ON h.run_id = i.run_id AND h.sec_no = i.sec_no),\nranked AS (\n  SELECT *, CASE category WHEN 'overview' THEN 0 WHEN 'confirmed' THEN 1 WHEN 'known from earlier' THEN 2\n                          WHEN 'unconfirmed' THEN 3 WHEN 'held' THEN 4 WHEN 'test next' THEN 5 ELSE 6 END AS ord\n  FROM cat)\nSELECT category, CASE WHEN title = '' THEN details ELSE title END AS finding,\n       CASE WHEN title = '' THEN '' ELSE details END AS details, coalesce(steps, '') AS steps\nFROM ranked ORDER BY ord, sec_no, item_no",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "category"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 150
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "overview": {
+            "color": "transparent",
+            "index": 0
+           },
+           "confirmed": {
+            "color": "red",
+            "index": 1
+           },
+           "known from earlier": {
+            "color": "blue",
+            "index": 2
+           },
+           "unconfirmed": {
+            "color": "orange",
+            "index": 3
+           },
+           "held": {
+            "color": "green",
+            "index": 4
+           },
+           "test next": {
+            "color": "purple",
+            "index": 5
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "finding"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 430
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "steps"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 120
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 25,
+    "w": 24,
+    "h": 14
+   }
+  },
+  {
+   "id": 14,
+   "type": "row",
+   "title": "What users saw: the k6 measurements",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 39,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 17,
+   "type": "state-timeline",
+   "title": "Every second of every journey, as the judge sees it",
+   "description": "Green ok, yellow slow (p95 above the steady state), red failed (success below the steady state), from the steady_state of the run's target.yaml. Empty: no measurement then. The shaded regions are the experiments, from the change to the restore, coloured by verdict.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, j.key AS metric,\n       CASE WHEN (j.value->>'ok')::float8 + (j.value->>'failed')::float8 = 0 THEN NULL\n            WHEN (j.value->>'ok')::float8 / ((j.value->>'ok')::float8 + (j.value->>'failed')::float8) < coalesce((r.profile->'steady_state'->>'success_rate')::float8, 0.99) THEN 2\n            WHEN (j.value->>'p95_ms') IS NOT NULL AND (j.value->>'p95_ms')::float8 > coalesce((r.profile->'steady_state'->>'p95_ms')::float8, 500) THEN 1\n            ELSE 0 END AS value\nFROM steps s\nJOIN runs r ON r.id = s.run_id\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' ORDER BY 1",
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "ok",
+         "color": "green",
+         "index": 0
+        },
+        "1": {
+         "text": "slow",
+         "color": "yellow",
+         "index": 1
+        },
+        "2": {
+         "text": "failed",
+         "color": "red",
+         "index": 2
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     },
+     "custom": {
+      "fillOpacity": 85,
+      "lineWidth": 0,
+      "insertNulls": 3000
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showValue": "never",
+    "mergeValues": true,
+    "rowHeight": 0.85,
+    "alignValue": "left",
+    "legend": {
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 40,
+    "w": 18,
+    "h": 8
+   }
+  },
+  {
+   "id": 15,
+   "type": "text",
+   "title": "How to read the measurements",
+   "gridPos": {
+    "x": 18,
+    "y": 40,
+    "w": 6,
+    "h": 17
+   },
+   "description": "",
+   "options": {
+    "mode": "markdown",
+    "content": "\n**One square or point is one second**, by the second the users **arrived**, for one journey.\n\nk6 sends `new_users_per_second` new users per journey every second, whatever the system does, from inside the probe pod: before every experiment (the steady check) and through it.\n\n- **The coloured rows** are what the judge sees: green ok, yellow **slow** (p95 above the steady state's `p95_ms`), red **failed** (success below its `success_rate`), both from the run's `target.yaml`.\n- **p95** is the slowest requests of the second, on a log scale. **Succeeded** is the share of users whose journey worked.\n- **The shaded regions** are the experiments, from the change to the restore: red broke, green withstood, orange inconclusive, blue running.\n- **The judge** does not count bad seconds one by one: it learns the application's own noise from the seconds before every change, and calls an experiment **broke** only when the seconds after are worse than that noise would make (ADR-0036). `noise_pct` in the experiments table is what it expected.\n\nA measurement is stored when k6 finishes it, so an experiment's seconds appear once it is measured.\n"
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   }
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "p95 latency per journey (log scale)",
+   "gridPos": {
+    "x": 0,
+    "y": 48,
+    "w": 9,
+    "h": 9
+   },
+   "description": "The slowest requests of each second, per journey, on a log scale so a 10 s timeout and a 20 ms normal fit on one chart. The dashed red line is the run's steady state (target.yaml).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, j.key AS metric, (j.value->>'p95_ms')::float8 AS value\nFROM steps s\nJOIN runs r ON r.id = s.run_id\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' AND (j.value->>'p95_ms') IS NOT NULL AND (j.value->>'p95_ms')::float8 > 0 ORDER BY 1",
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true
+    },
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "B",
+     "rawSql": "SELECT DISTINCT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, 'steady state p95' AS metric, coalesce((r.profile->'steady_state'->>'p95_ms')::float8, 500) AS value\nFROM steps s\nJOIN runs r ON r.id = s.run_id\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' ORDER BY 1",
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "pointSize": 3,
+      "showPoints": "always",
+      "insertNulls": 3000,
+      "fillOpacity": 0,
+      "scaleDistribution": {
+       "type": "log",
+       "log": 10
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "steady state p95"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       },
+       {
+        "id": "custom.lineStyle",
+        "value": {
+         "fill": "dash",
+         "dash": [
+          10,
+          10
+         ]
+        }
+       },
+       {
+        "id": "custom.showPoints",
+        "value": "never"
+       },
+       {
+        "id": "custom.lineWidth",
+        "value": 2
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 19,
+   "type": "timeseries",
+   "title": "Users who succeeded, per journey (%)",
+   "gridPos": {
+    "x": 9,
+    "y": 48,
+    "w": 9,
+    "h": 9
+   },
+   "description": "The share of each second's users whose journey succeeded. The dashed red line is the run's steady state success rate (target.yaml).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, j.key AS metric, round((100 * (j.value->>'ok')::float8 / ((j.value->>'ok')::float8 + (j.value->>'failed')::float8))::numeric, 1) AS value\nFROM steps s\nJOIN runs r ON r.id = s.run_id\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' AND (j.value->>'ok')::float8 + (j.value->>'failed')::float8 > 0 ORDER BY 1",
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true
+    },
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "B",
+     "rawSql": "SELECT DISTINCT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, 'steady state' AS metric, 100 * coalesce((r.profile->'steady_state'->>'success_rate')::float8, 0.99) AS value\nFROM steps s\nJOIN runs r ON r.id = s.run_id\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' ORDER BY 1",
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "max": 100,
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 1,
+      "pointSize": 3,
+      "showPoints": "always",
+      "insertNulls": 3000,
+      "fillOpacity": 0,
+      "lineInterpolation": "stepAfter"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "steady state"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       },
+       {
+        "id": "custom.lineStyle",
+        "value": {
+         "fill": "dash",
+         "dash": [
+          10,
+          10
+         ]
+        }
+       },
+       {
+        "id": "custom.showPoints",
+        "value": "never"
+       },
+       {
+        "id": "custom.lineWidth",
+        "value": 2
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 18,
+   "type": "table",
+   "title": "Errors by type",
+   "gridPos": {
+    "x": 0,
+    "y": 57,
+    "w": 24,
+    "h": 6
+   },
+   "description": "How the failed users failed over the whole run: an HTTP status (fast errors) or timeout (no answer in fail_request_after_s).",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT j.key AS journey, e.key AS error, sum((e.value)::int) AS users\nFROM steps s\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nCROSS JOIN LATERAL jsonb_each(coalesce(j.value->'errors', '{}'::jsonb)) e\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND jsonb_typeof(s.output->'content'->'seconds') = 'array'\nGROUP BY 1, 2 ORDER BY 3 DESC",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -548,68 +1473,24 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "verdict"
-      },
-      "properties": [
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "value",
-          "options": {
-           "broke": {
-            "color": "red",
-            "index": 0
-           },
-           "withstood": {
-            "color": "green",
-            "index": 1
-           },
-           "inconclusive": {
-            "color": "orange",
-            "index": 2
-           },
-           "not_run": {
-            "color": "text",
-            "index": 3
-           },
-           "running": {
-            "color": "blue",
-            "index": 4
-           }
-          }
-         }
-        ]
-       },
-       {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "color-text"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "step"
-      },
-      "properties": [
-       {
-        "id": "custom.width",
-        "value": 60
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "verdict"
+       "options": "journey"
       },
       "properties": [
        {
         "id": "custom.width",
         "value": 100
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "users"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 80
        }
       ]
      }
@@ -623,7 +1504,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 11,
+    "y": 63,
     "w": 24,
     "h": 1
    },
@@ -635,9 +1516,9 @@
    "title": "Agent",
    "gridPos": {
     "x": 0,
-    "y": 12,
+    "y": 64,
     "w": 24,
-    "h": 12
+    "h": 16
    },
    "description": "Every model response of the run, newest first: its text, and each tool it called with the input. The last text of a finished run is its summary.",
    "datasource": {
@@ -651,7 +1532,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT s.step, s.finished_at AS time,\n       CASE e.b->>'type'\n         WHEN 'text' THEN e.b->>'text'\n         WHEN 'thinking' THEN '(thinking) ' || (e.b->>'thinking')\n         WHEN 'tool_use' THEN 'calls ' || (e.b->>'name') || ' ' || (e.b->'input')::text\n       END AS agent\nFROM steps s\nCROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.output) = 'array' THEN s.output ELSE '[]'::jsonb END)\n     WITH ORDINALITY AS e(b, i)\nWHERE s.run_id = $run AND s.kind = 'llm' AND e.b->>'type' IN ('text', 'thinking', 'tool_use')\nORDER BY s.step DESC, e.i",
+     "rawSql": "SELECT s.step, s.finished_at AS time,\n       CASE e.b->>'type'\n         WHEN 'text' THEN e.b->>'text'\n         WHEN 'thinking' THEN '(thinking) ' || (e.b->>'thinking')\n         WHEN 'tool_use' THEN 'calls ' || (e.b->>'name') || ' ' || (e.b->'input')::text\n       END AS agent\nFROM steps s\nCROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.output) = 'array' THEN s.output ELSE '[]'::jsonb END)\n     WITH ORDINALITY AS e(b, i)\nWHERE s.run_id = $run AND s.kind = 'llm' AND e.b->>'type' IN ('text', 'tool_use')\nORDER BY s.step DESC, e.i",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -677,7 +1558,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 60
+        "value": 50
        }
       ]
      },
@@ -689,7 +1570,11 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 170
+        "value": 90
+       },
+       {
+        "id": "unit",
+        "value": "time:HH:mm:ss"
        }
       ]
      }
@@ -702,9 +1587,9 @@
    "title": "Tool calls",
    "gridPos": {
     "x": 0,
-    "y": 24,
+    "y": 80,
     "w": 24,
-    "h": 8
+    "h": 10
    },
    "description": "Every call the orchestrator made for the run, through the MCP servers or its own tools, newest first. allowed false: refused before it left the orchestrator. Output is cut at 400 characters; inspect a cell for all of it.",
    "datasource": {
@@ -718,7 +1603,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT s.step, s.name AS tool, s.allowed, s.started_at AS started,\n       round(extract(epoch FROM s.finished_at - s.started_at)::numeric, 1) AS seconds,\n       left(coalesce(s.output::text, 'running'), 400) AS output\nFROM steps s WHERE s.run_id = $run AND s.kind = 'tool' ORDER BY s.step DESC",
+     "rawSql": "SELECT s.step, s.name AS tool, s.allowed, s.started_at AS started,\n       round(extract(epoch FROM s.finished_at - s.started_at)::numeric, 1) AS seconds,\n       left(coalesce(s.output::text, 'running'), 800) AS output\nFROM steps s WHERE s.run_id = $run AND s.kind = 'tool' ORDER BY s.step DESC",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -744,19 +1629,35 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 60
+        "value": 50
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "allowed"
+       "options": "tool"
       },
       "properties": [
        {
         "id": "custom.width",
-        "value": 70
+        "value": 190
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "started"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       },
+       {
+        "id": "unit",
+        "value": "time:HH:mm:ss"
        }
       ]
      },
@@ -803,242 +1704,20 @@
         }
        }
       ]
-     }
-    ]
-   }
-  },
-  {
-   "id": 14,
-   "type": "row",
-   "title": "What users saw: the k6 measurements",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 32,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 15,
-   "type": "text",
-   "title": "How to read the measurements",
-   "gridPos": {
-    "x": 0,
-    "y": 33,
-    "w": 6,
-    "h": 16
-   },
-   "description": "",
-   "options": {
-    "mode": "markdown",
-    "content": "\nEvery point is **one second**, by the second the users **arrived**, for one journey.\n\nk6 sends `new_users_per_second` new users per journey every second, whatever the system does, from inside the probe pod. Each measurement is a steady check (before every experiment) or an experiment's own measurement; the vertical marks are the experiments, from the agent's request until the verdict.\n\n- **p95**: the slowest requests of that second. Above the steady state's `p95_ms` (`target.yaml`) the second is **slow** (`s` in the timeline).\n- **Failed users**: users whose journey failed, by an HTTP error or no answer in time. A failed second is `x`.\n- **The judge** does not count bad seconds one by one: it learns the application's own noise from the seconds before every action, and calls an experiment **broke** only when the seconds after the action are worse than that noise would make (ADR-0036). `noise_rate` in the experiments table is what it expected.\n\nA measurement is stored when k6 finishes it, so the newest experiment's seconds appear once it is measured."
-   },
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   }
-  },
-  {
-   "id": 16,
-   "type": "timeseries",
-   "title": "p95 latency per journey (ms)",
-   "gridPos": {
-    "x": 6,
-    "y": 33,
-    "w": 18,
-    "h": 8
-   },
-   "description": "The red line is the steady state of the lab's target.yaml (500 ms); change the threshold for another application.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "chaos-agent-postgres"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "chaos-agent-postgres"
      },
-     "refId": "A",
-     "rawSql": "SELECT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, j.key AS metric, (j.value->>'p95_ms')::float8 AS value \nFROM steps s\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' ORDER BY 1",
-     "format": "time_series",
-     "editorMode": "code",
-     "rawQuery": true
-    }
-   ],
-   "options": {
-    "legend": {
-     "displayMode": "list",
-     "placement": "bottom"
-    },
-    "tooltip": {
-     "mode": "multi"
-    }
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "ms",
-     "custom": {
-      "drawStyle": "points",
-      "pointSize": 4,
-      "showPoints": "always",
-      "spanNulls": false,
-      "thresholdsStyle": {
-       "mode": "line"
-      }
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "allowed"
+      },
+      "properties": [
        {
-        "color": "transparent",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 500
+        "id": "custom.width",
+        "value": 70
        }
       ]
      }
-    },
-    "overrides": []
-   }
-  },
-  {
-   "id": 17,
-   "type": "timeseries",
-   "title": "Failed users per second, per journey",
-   "gridPos": {
-    "x": 6,
-    "y": 41,
-    "w": 18,
-    "h": 8
-   },
-   "description": "",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "chaos-agent-postgres"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "chaos-agent-postgres"
-     },
-     "refId": "A",
-     "rawSql": "SELECT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, j.key AS metric, (j.value->>'failed')::int AS value \nFROM steps s\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' ORDER BY 1",
-     "format": "time_series",
-     "editorMode": "code",
-     "rawQuery": true
-    }
-   ],
-   "options": {
-    "legend": {
-     "displayMode": "list",
-     "placement": "bottom"
-    },
-    "tooltip": {
-     "mode": "multi"
-    }
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "drawStyle": "bars",
-      "fillOpacity": 60,
-      "stacking": {
-       "mode": "normal"
-      }
-     },
-     "color": {
-      "mode": "palette-classic"
-     }
-    },
-    "overrides": []
-   }
-  },
-  {
-   "id": 18,
-   "type": "table",
-   "title": "Errors by type",
-   "gridPos": {
-    "x": 0,
-    "y": 49,
-    "w": 8,
-    "h": 7
-   },
-   "description": "How the failed users failed over the whole run: an HTTP status (fast errors) or timeout (no answer in fail_request_after_s).",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "chaos-agent-postgres"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "chaos-agent-postgres"
-     },
-     "refId": "A",
-     "rawSql": "SELECT j.key AS journey, e.key AS error, sum((e.value)::int) AS users\nFROM steps s\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nCROSS JOIN LATERAL jsonb_each(coalesce(j.value->'errors', '{}'::jsonb)) e\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND jsonb_typeof(s.output->'content'->'seconds') = 'array'\nGROUP BY 1, 2 ORDER BY 3 DESC",
-     "format": "table",
-     "editorMode": "code",
-     "rawQuery": true
-    }
-   ],
-   "options": {},
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   }
-  },
-  {
-   "id": 19,
-   "type": "timeseries",
-   "title": "Successful users per second, per journey",
-   "gridPos": {
-    "x": 8,
-    "y": 49,
-    "w": 16,
-    "h": 7
-   },
-   "description": "",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "chaos-agent-postgres"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "chaos-agent-postgres"
-     },
-     "refId": "A",
-     "rawSql": "SELECT to_timestamp((s.output->'content'->>'started_at')::float8 + (sec->>'second')::int) AS time, j.key AS metric, (j.value->>'ok')::int AS value \nFROM steps s\nCROSS JOIN LATERAL jsonb_array_elements(s.output->'content'->'seconds') sec\nCROSS JOIN LATERAL jsonb_each(sec->'journeys') j\nWHERE s.run_id = $run AND s.name LIKE '%measure_journeys' AND coalesce((s.output->>'is_error')::boolean, false) = false\n  AND jsonb_typeof(s.output->'content'->'seconds') = 'array' ORDER BY 1",
-     "format": "time_series",
-     "editorMode": "code",
-     "rawQuery": true
-    }
-   ],
-   "options": {
-    "legend": {
-     "displayMode": "list",
-     "placement": "bottom"
-    },
-    "tooltip": {
-     "mode": "multi"
-    }
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "drawStyle": "line",
-      "lineInterpolation": "stepAfter",
-      "fillOpacity": 10
-     }
-    },
-    "overrides": []
+    ]
    }
   },
   {
@@ -1048,7 +1727,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 56,
+    "y": 90,
     "w": 24,
     "h": 1
    },
@@ -1060,11 +1739,11 @@
    "title": "Experiments",
    "gridPos": {
     "x": 0,
-    "y": 57,
+    "y": 91,
     "w": 24,
-    "h": 12
+    "h": 14
    },
-   "description": "One row per journey of every experiment. timeline: one character per second, . ok, s slow, x failed, _ no users, | the action and the restore. bad_s: bad seconds after the action; in_a_row: the longest run of them; noise_rate: the share of bad seconds the judge expected from the application's own noise.",
+   "description": "One row per journey of every experiment, newest first. bad_s: bad seconds after the change; in_a_row: the longest run of them; recovered_s: seconds from the change (or the restore) until the journey was steady again; noise_pct: the share of bad seconds the judge expected from the run's own noise.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "chaos-agent-postgres"
@@ -1076,7 +1755,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT s.step, (s.input->'action'->>'type') || ' ' || coalesce(s.input->'action'->>'name', s.input->'action'->>'zone', s.input->'action'->>'node', '') AS action, coalesce((s.input->'action'->'patch')::text, '') AS patch,\n       coalesce(s.output->>'verdict', 'running') AS verdict, j.key AS journey, j.value->>'timeline' AS timeline,\n       (j.value->>'broken_s')::int AS bad_s, (j.value->>'longest_broken_s')::int AS in_a_row,\n       j.value->>'recovered_after_s' AS recovered_after_s, j.value->>'noise_rate' AS noise_rate,\n       (j.value->'after_action'->'errors')::text AS errors,\n       coalesce(s.output->>'reason', s.output->>'error', '') AS reason, s.input->>'hypothesis' AS hypothesis\nFROM steps s\nLEFT JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(s.output->'journeys') = 'object' THEN s.output->'journeys' ELSE '{}'::jsonb END) j ON true\nWHERE s.run_id = $run AND s.name = 'run_experiment'\nORDER BY s.step DESC, j.key",
+     "rawSql": "SELECT s.step, (CASE WHEN s.input->'action' IS NULL OR jsonb_typeof(s.input->'action') <> 'object' THEN NULL\n   WHEN s.input->'action'->>'type' = 'fault' THEN 'fault ' || (s.input->'action'->>'fault') || coalesce(' ' || (s.input->'action'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'action'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'action'->>'name', '?') || coalesce(' to ' || (s.input->'action'->>'to'), '')\n   WHEN s.input->'action'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'action'->>'name', '?') || ': ' || left((s.input->'action'->'patch')::text, 300)\n   WHEN s.input->'action'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'action'->>'name', '?')\n   WHEN s.input->'action'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'action'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'action'->>'zone'), 'node ' || (s.input->'action'->>'node'), '?')\n   ELSE coalesce(s.input->'action'->>'type', '?') END) || coalesce(', together with ' || (CASE WHEN s.input->'second_change' IS NULL OR jsonb_typeof(s.input->'second_change') <> 'object' THEN NULL\n   WHEN s.input->'second_change'->>'type' = 'fault' THEN 'fault ' || (s.input->'second_change'->>'fault') || coalesce(' ' || (s.input->'second_change'->'params'->>'action'), '')\n     || coalesce(' (' || (SELECT string_agg(p.key || ' ' || p.value, ', ' ORDER BY p.key)\n                          FROM jsonb_each_text(coalesce(s.input->'second_change'->'params', '{}'::jsonb)) p WHERE p.key <> 'action') || ')', '')\n     || ' on ' || coalesce(s.input->'second_change'->>'name', '?') || coalesce(' to ' || (s.input->'second_change'->>'to'), '')\n   WHEN s.input->'second_change'->>'type' = 'patch' THEN 'patch ' || coalesce(s.input->'second_change'->>'name', '?') || ': ' || left((s.input->'second_change'->'patch')::text, 300)\n   WHEN s.input->'second_change'->>'type' = 'delete_pod' THEN 'delete one pod of ' || coalesce(s.input->'second_change'->>'name', '?')\n   WHEN s.input->'second_change'->>'type' = 'node_failure' THEN 'node failure (' || coalesce(s.input->'second_change'->>'mode', 'drain') || ') of '\n     || coalesce('zone ' || (s.input->'second_change'->>'zone'), 'node ' || (s.input->'second_change'->>'node'), '?')\n   ELSE coalesce(s.input->'second_change'->>'type', '?') END), '') AS change,\n       coalesce(s.output->>'verdict', CASE WHEN s.output ? 'error' THEN 'error' END, 'running') AS verdict,\n       j.key AS journey, j.value->>'timeline' AS timeline,\n       (j.value->>'broken_s')::int AS bad_s, (j.value->>'longest_broken_s')::int AS in_a_row,\n       (j.value->>'recovered_after_s')::int AS recovered_s,\n       round(100 * (j.value->>'noise_rate')::numeric, 1) AS noise_pct,\n       (SELECT string_agg(er.key || ' ' || er.value, ', ' ORDER BY er.value::int DESC)\n        FROM jsonb_each_text(coalesce(j.value->'after_action'->'errors', '{}'::jsonb)) er) AS errors,\n       coalesce(s.output->>'reason', s.output->>'error', '') AS reason, s.input->>'hypothesis' AS hypothesis\nFROM steps s\nLEFT JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(s.output->'journeys') = 'object' THEN s.output->'journeys' ELSE '{}'::jsonb END) j ON true\nWHERE s.run_id = $run AND s.name = 'run_experiment'\nORDER BY s.step DESC, j.key",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -1094,6 +1773,30 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "step"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 50
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "change"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 280
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byName",
@@ -1135,30 +1838,10 @@
         "value": {
          "type": "color-text"
         }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "step"
-      },
-      "properties": [
+       },
        {
         "id": "custom.width",
-        "value": 60
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "verdict"
-      },
-      "properties": [
-       {
-        "id": "custom.width",
-        "value": 100
+        "value": 95
        }
       ]
      },
@@ -1182,7 +1865,7 @@
       "properties": [
        {
         "id": "custom.width",
-        "value": 60
+        "value": 55
        }
       ]
      },
@@ -1201,7 +1884,19 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "noise_rate"
+       "options": "recovered_s"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "noise_pct"
       },
       "properties": [
        {
@@ -1213,19 +1908,36 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "timeline"
+       "options": "errors"
       },
       "properties": [
        {
         "id": "custom.width",
-        "value": 420
-       },
+        "value": 210
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "reason"
+      },
+      "properties": [
        {
-        "id": "custom.cellOptions",
-        "value": {
-         "type": "auto",
-         "wrapText": true
-        }
+        "id": "custom.width",
+        "value": 180
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "hypothesis"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 320
        }
       ]
      }
@@ -1233,79 +1945,23 @@
    }
   },
   {
-   "id": 22,
+   "id": 37,
    "type": "row",
-   "title": "The model: tokens, caching and memory",
+   "title": "Memory (RAG) and coverage",
    "collapsed": false,
+   "panels": [],
    "gridPos": {
     "x": 0,
-    "y": 69,
+    "y": 105,
     "w": 24,
     "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 23,
-   "type": "timeseries",
-   "title": "Tokens per model call",
-   "gridPos": {
-    "x": 0,
-    "y": 70,
-    "w": 12,
-    "h": 8
-   },
-   "description": "Every model call of the run. The prompt cache keeps the system prompt and the conversation so far: what is read from it costs a tenth of new input, so most of every call's input should be 'read from cache' once the run is going.",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "chaos-agent-postgres"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "chaos-agent-postgres"
-     },
-     "refId": "A",
-     "rawSql": "SELECT s.finished_at AS time, s.tokens_in AS \"input, not cached\", s.cache_read_tokens AS \"read from cache\",\n       s.cache_write_tokens AS \"written to cache\", s.tokens_out AS output\nFROM steps s WHERE s.run_id = $run AND s.kind = 'llm' ORDER BY 1",
-     "format": "time_series",
-     "editorMode": "code",
-     "rawQuery": true
-    }
-   ],
-   "options": {
-    "legend": {
-     "displayMode": "list",
-     "placement": "bottom"
-    },
-    "tooltip": {
-     "mode": "multi"
-    }
-   },
-   "fieldConfig": {
-    "defaults": {
-     "custom": {
-      "drawStyle": "bars",
-      "fillOpacity": 70,
-      "stacking": {
-       "mode": "normal"
-      }
-     }
-    },
-    "overrides": []
    }
   },
   {
-   "id": 24,
-   "type": "timeseries",
-   "title": "Cost so far (USD)",
-   "gridPos": {
-    "x": 12,
-    "y": 70,
-    "w": 6,
-    "h": 8
-   },
-   "description": "",
+   "id": 35,
+   "type": "table",
+   "title": "Coverage: what was tested on each workload, and what broke",
+   "description": "Every judged experiment, by its target and kind of change; a cell is broke/tested: red when it broke at least once, green when it always held, empty when never tested. The Coverage switch at the top chooses this run or every run on the namespace (the hardened app shares the weak app's namespace).",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "chaos-agent-postgres"
@@ -1317,23 +1973,227 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT s.finished_at AS time, sum((CASE s.name\n  WHEN 'claude-haiku-5-5' THEN (coalesce(s.tokens_in,0)*0.10 + coalesce(s.tokens_out,0)*0.50\n       + coalesce(s.cache_read_tokens,0)*0.01 + coalesce(s.cache_write_tokens,0)*0.125)\n       * CASE WHEN coalesce(s.tokens_in,0)+coalesce(s.cache_read_tokens,0)+coalesce(s.cache_write_tokens,0) > 100000 THEN 5 ELSE 1 END\n  WHEN 'claude-sonnet-5-5' THEN coalesce(s.tokens_in,0)*2.0 + coalesce(s.tokens_out,0)*10.0\n       + coalesce(s.cache_read_tokens,0)*0.10 + coalesce(s.cache_write_tokens,0)*2.50\n  END) / 1000000.0) OVER (ORDER BY s.step) AS cost_usd\nFROM steps s WHERE s.run_id = $run AND s.kind = 'llm' ORDER BY 1",
-     "format": "time_series",
+     "rawSql": "WITH x AS (\n  SELECT coalesce(s.input->'action'->>'name', 'zone ' || (s.input->'action'->>'zone'), 'node ' || (s.input->'action'->>'node')) AS target,\n         CASE WHEN jsonb_typeof(s.input->'second_change') = 'object' THEN 'combined'\n              WHEN s.input->'action'->>'type' = 'fault' THEN 'fault ' || (s.input->'action'->>'fault')\n              ELSE s.input->'action'->>'type' END AS kind,\n         s.output->>'verdict' AS verdict\n  FROM steps s JOIN runs r ON r.id = s.run_id\n  WHERE r.namespace = (SELECT namespace FROM runs WHERE id = $run) AND ('$coverage' = 'namespace' OR s.run_id = $run)\n    AND s.name = 'run_experiment' AND s.output->>'verdict' IN ('broke', 'withstood', 'inconclusive'))\nSELECT target, count(*) AS experiments,\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'delete_pod' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'delete_pod'), '0/0'), '') AS \"delete_pod\",\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'patch' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'patch'), '0/0'), '') AS \"patch\",\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'node_failure' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'node_failure'), '0/0'), '') AS \"node_failure\",\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'fault network' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'fault network'), '0/0'), '') AS \"fault network\",\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'fault stress' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'fault stress'), '0/0'), '') AS \"fault stress\",\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'fault pod' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'fault pod'), '0/0'), '') AS \"fault pod\",\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'fault time' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'fault time'), '0/0'), '') AS \"fault time\",\n       coalesce(nullif(count(*) FILTER (WHERE kind = 'combined' AND verdict = 'broke') || '/' || count(*) FILTER (WHERE kind = 'combined'), '0/0'), '') AS \"combined\"\nFROM x GROUP BY target ORDER BY target",
+     "format": "table",
      "editorMode": "code",
      "rawQuery": true
     }
    ],
-   "options": {},
    "fieldConfig": {
     "defaults": {
-     "unit": "currencyUSD",
-     "decimals": 3,
      "custom": {
-      "lineInterpolation": "stepAfter",
-      "fillOpacity": 15
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "^(delete_pod|patch|node_failure|fault .*|combined)$"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "regex",
+          "options": {
+           "pattern": "^0/",
+           "result": {
+            "color": "green",
+            "index": 0
+           }
+          }
+         },
+         {
+          "type": "regex",
+          "options": {
+           "pattern": "^[1-9]",
+           "result": {
+            "color": "red",
+            "index": 1
+           }
+          }
+         },
+         {
+          "type": "value",
+          "options": {
+           "": {
+            "color": "transparent",
+            "index": 2
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.align",
+        "value": "center"
+       },
+       {
+        "id": "custom.width",
+        "value": 105
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "experiments"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 106,
+    "w": 14,
+    "h": 11
+   }
+  },
+  {
+   "id": 34,
+   "type": "table",
+   "title": "What memory holds, per workload",
+   "description": "The experiment chunks of the namespace's memory (ADR-0033), by every workload they touched: what a run's search_knowledge can find about it. A workload missing here is one memory knows nothing about.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT w AS workload, count(*) AS experiments, count(*) FILTER (WHERE k.verdict = 'broke') AS broke,\n       count(*) FILTER (WHERE k.verdict = 'withstood') AS withstood,\n       string_agg(DISTINCT k.action_type, ', ') AS kinds_of_change, max(k.run_id) AS last_run\nFROM knowledge_chunks k CROSS JOIN LATERAL unnest(k.workloads) w\nWHERE k.namespace = (SELECT namespace FROM runs WHERE id = $run) AND k.kind = 'experiment'\nGROUP BY w ORDER BY broke DESC, experiments DESC",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "experiments"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "broke"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "withstood"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 80
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "last_run"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 70
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "broke"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "text",
+           "value": null
+          },
+          {
+           "color": "red",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 14,
+    "y": 106,
+    "w": 10,
+    "h": 11
    }
   },
   {
@@ -1341,10 +2201,10 @@
    "type": "stat",
    "title": "Memory",
    "gridPos": {
-    "x": 18,
-    "y": 70,
+    "x": 0,
+    "y": 117,
     "w": 6,
-    "h": 8
+    "h": 7
    },
    "description": "searches: how often the agent searched what earlier runs found (search_knowledge). remembered_at_the_end: chunks this run added to memory when it finished. chunks_in_memory: all that later runs on this application can search.",
    "datasource": {
@@ -1388,12 +2248,57 @@
    }
   },
   {
+   "id": 36,
+   "type": "table",
+   "title": "Earlier runs this run drew on",
+   "description": "Which earlier runs the agent's memory searches returned results from, and how close the best one was in meaning (lower is closer). experiment results are measured facts; summary results are an earlier agent's interpretation.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT (r->>'run_id')::int AS earlier_run, count(*) AS results, count(DISTINCT s.step) AS searches,\n       string_agg(DISTINCT r->>'kind', ', ') AS kinds, round(min((r->>'distance')::numeric), 3) AS closest\nFROM steps s CROSS JOIN LATERAL jsonb_array_elements(coalesce(s.output->'results', '[]'::jsonb)) r\nWHERE s.run_id = $run AND s.name = 'search_knowledge'\nGROUP BY 1 ORDER BY 2 DESC",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 117,
+    "w": 18,
+    "h": 7
+   }
+  },
+  {
    "id": 26,
    "type": "table",
    "title": "What the agent searched in memory",
    "gridPos": {
     "x": 0,
-    "y": 78,
+    "y": 124,
     "w": 24,
     "h": 8
    },
@@ -1467,13 +2372,117 @@
    }
   },
   {
+   "id": 22,
+   "type": "row",
+   "title": "The model: tokens and cost",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 132,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 23,
+   "type": "timeseries",
+   "title": "Tokens per model call",
+   "gridPos": {
+    "x": 0,
+    "y": 133,
+    "w": 16,
+    "h": 8
+   },
+   "description": "Every model call of the run. The prompt cache keeps the system prompt and the conversation so far: what is read from it costs a tenth of new input, so most of every call's input should be 'read from cache' once the run is going.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT s.finished_at AS time, s.tokens_in AS \"input, not cached\", s.cache_read_tokens AS \"read from cache\",\n       s.cache_write_tokens AS \"written to cache\", s.tokens_out AS output\nFROM steps s WHERE s.run_id = $run AND s.kind = 'llm' ORDER BY 1",
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 24,
+   "type": "timeseries",
+   "title": "Cost so far (USD)",
+   "gridPos": {
+    "x": 16,
+    "y": 133,
+    "w": 8,
+    "h": 8
+   },
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "SELECT s.finished_at AS time, sum((CASE s.name\n  WHEN 'claude-haiku-5-5' THEN (coalesce(s.tokens_in,0)*0.10 + coalesce(s.tokens_out,0)*0.50\n       + coalesce(s.cache_read_tokens,0)*0.01 + coalesce(s.cache_write_tokens,0)*0.125)\n       * CASE WHEN coalesce(s.tokens_in,0)+coalesce(s.cache_read_tokens,0)+coalesce(s.cache_write_tokens,0) > 100000 THEN 5 ELSE 1 END\n  WHEN 'claude-sonnet-5-5' THEN coalesce(s.tokens_in,0)*2.0 + coalesce(s.tokens_out,0)*10.0\n       + coalesce(s.cache_read_tokens,0)*0.10 + coalesce(s.cache_write_tokens,0)*2.50\n  END) / 1000000.0) OVER (ORDER BY s.step) AS cost_usd\nFROM steps s WHERE s.run_id = $run AND s.kind = 'llm' ORDER BY 1",
+     "format": "time_series",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "options": {},
+   "fieldConfig": {
+    "defaults": {
+     "unit": "currencyUSD",
+     "decimals": 3,
+     "custom": {
+      "lineInterpolation": "stepAfter",
+      "fillOpacity": 15
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
    "id": 27,
    "type": "row",
    "title": "Across runs: history and improvement",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 86,
+    "y": 141,
     "w": 24,
     "h": 1
    },
@@ -1485,7 +2494,7 @@
    "title": "Runs (click a run to open it)",
    "gridPos": {
     "x": 0,
-    "y": 87,
+    "y": 142,
     "w": 24,
     "h": 10
    },
@@ -1501,7 +2510,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "WITH e AS (SELECT run_id,\n                  count(*) FILTER (WHERE output->>'verdict' IN ('broke','withstood','inconclusive')) AS experiments,\n                  count(*) FILTER (WHERE output->>'verdict' = 'broke') AS broke,\n                  count(*) FILTER (WHERE output->>'verdict' = 'withstood') AS withstood,\n                  count(*) FILTER (WHERE output->>'verdict' = 'inconclusive') AS inconclusive\n           FROM steps WHERE name = 'run_experiment' GROUP BY run_id),\n     l AS (SELECT s.run_id, count(*) AS rounds, sum((CASE s.name\n  WHEN 'claude-haiku-5-5' THEN (coalesce(s.tokens_in,0)*0.10 + coalesce(s.tokens_out,0)*0.50\n       + coalesce(s.cache_read_tokens,0)*0.01 + coalesce(s.cache_write_tokens,0)*0.125)\n       * CASE WHEN coalesce(s.tokens_in,0)+coalesce(s.cache_read_tokens,0)+coalesce(s.cache_write_tokens,0) > 100000 THEN 5 ELSE 1 END\n  WHEN 'claude-sonnet-5-5' THEN coalesce(s.tokens_in,0)*2.0 + coalesce(s.tokens_out,0)*10.0\n       + coalesce(s.cache_read_tokens,0)*0.10 + coalesce(s.cache_write_tokens,0)*2.50\n  END) / 1000000.0) AS cost, round(100.0 * sum(s.cache_read_tokens) / nullif(sum(coalesce(s.tokens_in,0) + coalesce(s.cache_read_tokens,0) + coalesce(s.cache_write_tokens,0)), 0), 1) AS cache_hit_pct\n           FROM steps s WHERE s.kind = 'llm' GROUP BY s.run_id),\n     k AS (SELECT run_id, count(*) AS searches FROM steps WHERE name = 'search_knowledge' GROUP BY run_id)\nSELECT r.id AS run, r.model, r.status, r.namespace, r.started_at AS started,\n       round((extract(epoch FROM coalesce(r.finished_at, now()) - r.started_at) / 60)::numeric, 1) AS minutes,\n       coalesce(e.experiments, 0) AS experiments, coalesce(e.broke, 0) AS broke, coalesce(e.withstood, 0) AS withstood,\n       coalesce(e.inconclusive, 0) AS inconclusive, coalesce(k.searches, 0) AS memory_searches,\n       coalesce(l.rounds, 0) AS rounds, round(coalesce(l.cost, 0)::numeric, 3) AS cost_usd, l.cache_hit_pct,\n       (extract(epoch FROM r.started_at) * 1000)::bigint AS from_ms,\n       (extract(epoch FROM coalesce(r.finished_at, now())) * 1000 + 60000)::bigint AS to_ms\nFROM runs r LEFT JOIN e ON e.run_id = r.id LEFT JOIN l ON l.run_id = r.id LEFT JOIN k ON k.run_id = r.id\nORDER BY r.id DESC",
+     "rawSql": "WITH e AS (SELECT run_id,\n                  count(*) FILTER (WHERE output->>'verdict' IN ('broke','withstood','inconclusive')) AS experiments,\n                  count(*) FILTER (WHERE output->>'verdict' = 'broke') AS broke,\n                  count(*) FILTER (WHERE output->>'verdict' = 'withstood') AS withstood,\n                  count(*) FILTER (WHERE output->>'verdict' = 'inconclusive') AS inconclusive\n           FROM steps WHERE name = 'run_experiment' GROUP BY run_id),\n     l AS (SELECT s.run_id, count(*) AS rounds, sum((CASE s.name\n  WHEN 'claude-haiku-5-5' THEN (coalesce(s.tokens_in,0)*0.10 + coalesce(s.tokens_out,0)*0.50\n       + coalesce(s.cache_read_tokens,0)*0.01 + coalesce(s.cache_write_tokens,0)*0.125)\n       * CASE WHEN coalesce(s.tokens_in,0)+coalesce(s.cache_read_tokens,0)+coalesce(s.cache_write_tokens,0) > 100000 THEN 5 ELSE 1 END\n  WHEN 'claude-sonnet-5-5' THEN coalesce(s.tokens_in,0)*2.0 + coalesce(s.tokens_out,0)*10.0\n       + coalesce(s.cache_read_tokens,0)*0.10 + coalesce(s.cache_write_tokens,0)*2.50\n  WHEN 'claude-opus-5-5' THEN coalesce(s.tokens_in,0)*4.0 + coalesce(s.tokens_out,0)*20.0\n       + coalesce(s.cache_read_tokens,0)*0.20 + coalesce(s.cache_write_tokens,0)*5.00\n  END) / 1000000.0) AS cost, round(100.0 * sum(s.cache_read_tokens) / nullif(sum(coalesce(s.tokens_in,0) + coalesce(s.cache_read_tokens,0) + coalesce(s.cache_write_tokens,0)), 0), 1) AS cache_hit_pct\n           FROM steps s WHERE s.kind = 'llm' GROUP BY s.run_id),\n     k AS (SELECT run_id, count(*) AS searches FROM steps WHERE name = 'search_knowledge' GROUP BY run_id)\nSELECT r.id AS run, r.model, r.status, r.namespace, r.started_at AS started,\n       round((extract(epoch FROM coalesce(r.finished_at, now()) - r.started_at) / 60)::numeric, 1) AS minutes,\n       coalesce(e.experiments, 0) AS experiments, coalesce(e.broke, 0) AS broke, coalesce(e.withstood, 0) AS withstood,\n       coalesce(e.inconclusive, 0) AS inconclusive, coalesce(k.searches, 0) AS memory_searches,\n       coalesce(l.rounds, 0) AS rounds, round(coalesce(l.cost, 0)::numeric, 3) AS cost_usd, l.cache_hit_pct,\n       (extract(epoch FROM r.started_at) * 1000)::bigint AS from_ms,\n       (extract(epoch FROM coalesce(r.finished_at, now())) * 1000 + 60000)::bigint AS to_ms\nFROM runs r LEFT JOIN e ON e.run_id = r.id LEFT JOIN l ON l.run_id = r.id LEFT JOIN k ON k.run_id = r.id\nORDER BY r.id DESC",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -1617,7 +2626,7 @@
    "title": "Verdicts per run",
    "gridPos": {
     "x": 0,
-    "y": 97,
+    "y": 152,
     "w": 12,
     "h": 8
    },
@@ -1704,7 +2713,7 @@
    "title": "Cost and memory per run",
    "gridPos": {
     "x": 12,
-    "y": 97,
+    "y": 152,
     "w": 12,
     "h": 8
    },
@@ -1745,6 +2754,266 @@
        {
         "id": "custom.axisPlacement",
         "value": "right"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": 42,
+   "type": "table",
+   "title": "Summaries across runs: what each run concluded",
+   "description": "Every finished run with a summary, newest first: how many findings it confirmed, left unconfirmed, and saw hold, and the titles of what it confirmed, so runs can be compared side by side. Runs without a model have no summary and are not listed.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "WITH last AS (\n  SELECT DISTINCT ON (s.run_id) s.run_id, s.step\n  FROM steps s JOIN runs r ON r.id = s.run_id\n  WHERE r.status IN ('completed', 'aborted', 'failed') AND s.kind = 'llm' AND jsonb_typeof(s.output) = 'array'\n    AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.output) b WHERE b->>'type' = 'text')\n  ORDER BY s.run_id, s.step DESC),\ntxt AS (\n  SELECT l.run_id, string_agg(e.b->>'text', E'\\n' ORDER BY e.i) AS t\n  FROM last l JOIN steps s ON s.run_id = l.run_id AND s.step = l.step\n  CROSS JOIN LATERAL jsonb_array_elements(s.output) WITH ORDINALITY AS e(b, i)\n  WHERE e.b->>'type' = 'text' GROUP BY l.run_id),\nlines AS (\n  SELECT txt.run_id, x.n, x.line FROM txt CROSS JOIN LATERAL regexp_split_to_table(txt.t, E'\\n') WITH ORDINALITY AS x(line, n)),\nsecs AS (\n  SELECT *, count(*) FILTER (WHERE line ~ '^#{1,4} ') OVER (PARTITION BY run_id ORDER BY n) AS sec_no FROM lines),\nnumbering AS (\n  SELECT *, bool_or(line ~ '^(\\*\\*)?[0-9]+\\. ') OVER (PARTITION BY run_id, sec_no) AS numbered FROM secs),\nstarts AS (\n  SELECT *, CASE WHEN numbered THEN line ~ '^(\\*\\*)?[0-9]+\\. ' ELSE line ~ '^[-*] ' END AS starts FROM numbering),\nmarked AS (\n  SELECT *, count(*) FILTER (WHERE starts) OVER (PARTITION BY run_id, sec_no ORDER BY n) AS item_no FROM starts),\nheads AS (\n  SELECT run_id, sec_no, lower(regexp_replace(line, '^#+\\s*', '')) AS heading FROM marked WHERE line ~ '^#{1,4} '),\nitems AS (\n  SELECT run_id, sec_no, item_no,\n         regexp_replace(max(CASE WHEN starts THEN regexp_replace(line, '^(\\*\\*)?([0-9]+\\.|[-*])\\s+', '') END), '\\*\\*|`', '', 'g') AS title,\n         regexp_replace(string_agg(CASE WHEN NOT starts THEN regexp_replace(trim(line), '^[-*] ', '- ') END, E'\\n' ORDER BY n),\n                        '\\*\\*|`', '', 'g') AS details,\n         string_agg(line, ' ' ORDER BY n) AS raw\n  FROM marked WHERE line !~ '^#' AND trim(line) <> '' GROUP BY 1, 2, 3),\ncat AS (\n  SELECT i.run_id, i.sec_no, i.item_no, coalesce(h.heading, '') AS heading,\n         CASE WHEN h.heading IS NULL OR h.heading ~ '^summary' THEN 'overview'\n              WHEN h.heading ~ 'unconfirmed' THEN 'unconfirmed'\n              WHEN h.heading ~ 'known' THEN 'known from earlier'\n              WHEN h.heading ~ 'confirmed' THEN 'confirmed'\n              WHEN h.heading ~ 'held' THEN 'held'\n              WHEN h.heading ~ 'next' THEN 'test next'\n              ELSE h.heading END AS category,\n         coalesce(i.title, '') AS title, coalesce(i.details, '') AS details,\n         (SELECT string_agg(q.n::text, ', ' ORDER BY q.n) FROM (\n            SELECT DISTINCT d::int AS n\n            FROM regexp_matches(regexp_replace(i.raw, 'run [0-9]+,? \\(?steps? [0-9]+((,? and |, )[0-9]+)*', '', 'gi'),\n                                'steps? ([0-9]+((,? and |, | to |-|–)[0-9]+)*)', 'gi') AS m,\n                 regexp_split_to_table(m[1], '[^0-9]+') AS d\n            WHERE d <> '') q) AS steps\n  FROM items i LEFT JOIN heads h ON h.run_id = i.run_id AND h.sec_no = i.sec_no),\nranked AS (\n  SELECT *, CASE category WHEN 'overview' THEN 0 WHEN 'confirmed' THEN 1 WHEN 'known from earlier' THEN 2\n                          WHEN 'unconfirmed' THEN 3 WHEN 'held' THEN 4 WHEN 'test next' THEN 5 ELSE 6 END AS ord\n  FROM cat)\nSELECT r.id AS run, r.model, r.namespace, r.started_at AS started,\n       count(*) FILTER (WHERE k.category = 'confirmed' AND k.title <> '') AS confirmed,\n       count(*) FILTER (WHERE k.category = 'unconfirmed' AND k.title <> '') AS unconfirmed,\n       count(*) FILTER (WHERE k.category = 'held' AND k.title <> '') AS held,\n       string_agg(CASE WHEN k.category = 'confirmed' AND k.title <> '' THEN '- ' || k.title END, E'\\n' ORDER BY k.sec_no, k.item_no) AS confirmed_findings\nFROM ranked k JOIN runs r ON r.id = k.run_id\nGROUP BY r.id, r.model, r.namespace, r.started_at ORDER BY r.id DESC",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "cellOptions": {
+       "type": "auto",
+       "wrapText": true
+      },
+      "inspect": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "run"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "model"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 150
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "namespace"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "started"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 110
+       },
+       {
+        "id": "unit",
+        "value": "time:MM-DD HH:mm"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "confirmed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "unconfirmed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 100
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "held"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 60
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "cellHeight": "sm",
+    "showHeader": true
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 160,
+    "w": 16,
+    "h": 12
+   }
+  },
+  {
+   "id": 43,
+   "type": "barchart",
+   "title": "Findings per run, from the summaries",
+   "gridPos": {
+    "x": 16,
+    "y": 160,
+    "w": 8,
+    "h": 12
+   },
+   "description": "What each run's summary confirmed, left unconfirmed, and saw hold.",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chaos-agent-postgres"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chaos-agent-postgres"
+     },
+     "refId": "A",
+     "rawSql": "WITH last AS (\n  SELECT DISTINCT ON (s.run_id) s.run_id, s.step\n  FROM steps s JOIN runs r ON r.id = s.run_id\n  WHERE r.status IN ('completed', 'aborted', 'failed') AND s.kind = 'llm' AND jsonb_typeof(s.output) = 'array'\n    AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.output) b WHERE b->>'type' = 'text')\n  ORDER BY s.run_id, s.step DESC),\ntxt AS (\n  SELECT l.run_id, string_agg(e.b->>'text', E'\\n' ORDER BY e.i) AS t\n  FROM last l JOIN steps s ON s.run_id = l.run_id AND s.step = l.step\n  CROSS JOIN LATERAL jsonb_array_elements(s.output) WITH ORDINALITY AS e(b, i)\n  WHERE e.b->>'type' = 'text' GROUP BY l.run_id),\nlines AS (\n  SELECT txt.run_id, x.n, x.line FROM txt CROSS JOIN LATERAL regexp_split_to_table(txt.t, E'\\n') WITH ORDINALITY AS x(line, n)),\nsecs AS (\n  SELECT *, count(*) FILTER (WHERE line ~ '^#{1,4} ') OVER (PARTITION BY run_id ORDER BY n) AS sec_no FROM lines),\nnumbering AS (\n  SELECT *, bool_or(line ~ '^(\\*\\*)?[0-9]+\\. ') OVER (PARTITION BY run_id, sec_no) AS numbered FROM secs),\nstarts AS (\n  SELECT *, CASE WHEN numbered THEN line ~ '^(\\*\\*)?[0-9]+\\. ' ELSE line ~ '^[-*] ' END AS starts FROM numbering),\nmarked AS (\n  SELECT *, count(*) FILTER (WHERE starts) OVER (PARTITION BY run_id, sec_no ORDER BY n) AS item_no FROM starts),\nheads AS (\n  SELECT run_id, sec_no, lower(regexp_replace(line, '^#+\\s*', '')) AS heading FROM marked WHERE line ~ '^#{1,4} '),\nitems AS (\n  SELECT run_id, sec_no, item_no,\n         regexp_replace(max(CASE WHEN starts THEN regexp_replace(line, '^(\\*\\*)?([0-9]+\\.|[-*])\\s+', '') END), '\\*\\*|`', '', 'g') AS title,\n         regexp_replace(string_agg(CASE WHEN NOT starts THEN regexp_replace(trim(line), '^[-*] ', '- ') END, E'\\n' ORDER BY n),\n                        '\\*\\*|`', '', 'g') AS details,\n         string_agg(line, ' ' ORDER BY n) AS raw\n  FROM marked WHERE line !~ '^#' AND trim(line) <> '' GROUP BY 1, 2, 3),\ncat AS (\n  SELECT i.run_id, i.sec_no, i.item_no, coalesce(h.heading, '') AS heading,\n         CASE WHEN h.heading IS NULL OR h.heading ~ '^summary' THEN 'overview'\n              WHEN h.heading ~ 'unconfirmed' THEN 'unconfirmed'\n              WHEN h.heading ~ 'known' THEN 'known from earlier'\n              WHEN h.heading ~ 'confirmed' THEN 'confirmed'\n              WHEN h.heading ~ 'held' THEN 'held'\n              WHEN h.heading ~ 'next' THEN 'test next'\n              ELSE h.heading END AS category,\n         coalesce(i.title, '') AS title, coalesce(i.details, '') AS details,\n         (SELECT string_agg(q.n::text, ', ' ORDER BY q.n) FROM (\n            SELECT DISTINCT d::int AS n\n            FROM regexp_matches(regexp_replace(i.raw, 'run [0-9]+,? \\(?steps? [0-9]+((,? and |, )[0-9]+)*', '', 'gi'),\n                                'steps? ([0-9]+((,? and |, | to |-|–)[0-9]+)*)', 'gi') AS m,\n                 regexp_split_to_table(m[1], '[^0-9]+') AS d\n            WHERE d <> '') q) AS steps\n  FROM items i LEFT JOIN heads h ON h.run_id = i.run_id AND h.sec_no = i.sec_no),\nranked AS (\n  SELECT *, CASE category WHEN 'overview' THEN 0 WHEN 'confirmed' THEN 1 WHEN 'known from earlier' THEN 2\n                          WHEN 'unconfirmed' THEN 3 WHEN 'held' THEN 4 WHEN 'test next' THEN 5 ELSE 6 END AS ord\n  FROM cat)\nSELECT '#' || run_id AS run,\n       count(*) FILTER (WHERE category = 'confirmed' AND title <> '') AS confirmed,\n       count(*) FILTER (WHERE category = 'unconfirmed' AND title <> '') AS unconfirmed,\n       count(*) FILTER (WHERE category = 'held' AND title <> '') AS held\nFROM ranked GROUP BY run_id ORDER BY run_id",
+     "format": "table",
+     "editorMode": "code",
+     "rawQuery": true
+    }
+   ],
+   "options": {
+    "stacking": "normal",
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "xTickLabelRotation": -45
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "confirmed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "red"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "unconfirmed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "held"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
        }
       ]
      }
