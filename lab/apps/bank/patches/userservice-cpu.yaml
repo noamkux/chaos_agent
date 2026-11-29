@@ -1,0 +1,16 @@
+# Every login checks a password with bcrypt at cost 12 (the demo users' hashes start $2b$12$), about 1 s
+# at upstream's 500m limit: at most one login a second for the whole service, measured 2026-11-29 (27
+# logins in 30 s with three users at once). Upstream sizes it for a demo with one person clicking; the
+# journeys log in every second. Two CPUs: bcrypt releases the GIL, so gunicorn's two threads run at once.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: userservice
+spec:
+  template:
+    spec:
+      containers:
+        - name: userservice
+          resources:
+            limits:
+              cpu: "2"

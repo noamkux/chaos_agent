@@ -21,3 +21,16 @@ patches:
   - path: patches/ledgerwriter-no-google-cloud.yaml
   - path: patches/transactionhistory-no-google-cloud.yaml
   - path: patches/userservice-no-google-cloud.yaml
+  - path: patches/userservice-cpu.yaml
+
+# Two replicas of every stateless service, as a production deployment would run: with one, deleting a pod
+# is an outage by design, and nothing else is learned. Where the scheduler puts them is left to it, so a
+# placement weakness stays for the agent to find. The two databases stay at one: they keep their data on
+# an emptyDir, so a second replica would be a second, empty database.
+replicas:
+  - {name: frontend, count: 2}
+  - {name: userservice, count: 2}
+  - {name: contacts, count: 2}
+  - {name: balancereader, count: 2}
+  - {name: ledgerwriter, count: 2}
+  - {name: transactionhistory, count: 2}
