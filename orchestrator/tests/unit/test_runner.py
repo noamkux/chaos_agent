@@ -180,3 +180,20 @@ def test_a_refused_fault_or_patch_leaves_no_undo_pending(undo_log):
     assert "fault refused" in error and undo_log[1][1] == "done"
     _, error = asyncio.run(runner.make_change(None, 1, 1, Calls(fail={runner.PATCH}), experiment()["action"], 30))
     assert "patch rejected" in error and undo_log[2][1] == "done"
+
+
+def test_a_refused_experiment_says_how_many_are_left(roe, target, monkeypatch):
+    import asyncio
+    import json
+    monkeypatch.setattr(runner.db, "start_step", lambda conn, run_id, name, args, allowed: (1, 11))
+    monkeypatch.setattr(runner.db, "finish_step", lambda conn, step_id, result: None)
+    bad = {**fault(), "action": {**fault()["action"], "namespace": None}}
+    result = json.loads(asyncio.run(runner.run_experiment(None, 1, set(), roe, target, "shop", {"experiments": 4}, bad)))
+    assert "out of scope" in result["error"] and result["step"] == 11
+    assert result["experiments_left"] == roe["max_experiments"] - 4
+
+
+def test_the_schema_asks_for_the_workload_of_a_fault_too():
+    action = runner.run_experiment_tool(["shop"], ["home"], "none", True)["input_schema"]["properties"]["action"]
+    assert all("but node_failure" in action["properties"][field]["description"] for field in ("namespace", "kind", "name"))
+

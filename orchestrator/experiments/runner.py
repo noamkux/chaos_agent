@@ -93,10 +93,10 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
                     "properties": {
                         "type": {"type": "string", "enum": actions},
                         "namespace": {"type": "string", "enum": namespaces,
-                                      "description": "For patch and delete_pod."},
+                                      "description": "For every action but node_failure."},
                         "kind": {"type": "string",
-                                 "description": "For patch and delete_pod: group/Kind, for example apps/Deployment."},
-                        "name": {"type": "string", "description": "For patch and delete_pod."},
+                                 "description": "For every action but node_failure: group/Kind, for example apps/Deployment."},
+                        "name": {"type": "string", "description": "For every action but node_failure: the workload."},
                         "patch": {"type": "object", "description": "For type patch: the strategic merge patch."},
                         **({"fault": {"type": "string", "enum": list(FAULTS), "description": "For type fault."},
                             "params": {"type": "object", "description": "For type fault: the fault's parameters."},
@@ -286,7 +286,8 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     step_id, step = db.start_step(conn, run_id, RUN_EXPERIMENT_NAME, args, allowed=error is None)
     if error:
         db.finish_step(conn, step_id, {"error": error})
-        return json.dumps({"step": step, "error": error})
+        return json.dumps({"step": step, "error": error,
+                           "experiments_left": roe["max_experiments"] - state["experiments"]})
 
     scope = roe["scope"]["namespaces"]
     action = args["action"]
@@ -310,7 +311,9 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     def finish(result):
         """Record the result, and return it to the model with the experiment's own step to cite."""
         db.finish_step(conn, step_id, result)
-        return json.dumps({"step": step, **result})
+        # How many experiments are left, so the model does not count refused calls as spent.
+        return json.dumps({"step": step, **result,
+                           "experiments_left": roe["max_experiments"] - state["experiments"]})
 
     async def placement_now():
         """The current placement of the whole scope, or (None, error)."""
