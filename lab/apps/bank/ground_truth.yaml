@@ -1,0 +1,12 @@
+# Answer key for Bank of Anthos, lab/apps/bank (ADR-0032). The agent must never see this file. Same
+# format and matching rules as lab/apps/boutique/ground_truth.yaml.
+#
+# No entries yet: no weakness of the bank has been verified by hand. Until then its runs are scored for
+# what they broke, every broke an unknown finding to review, with no recall.
+
+app: bank-of-anthos
+version: v0.6.11
+namespace: bank
+
+weaknesses: []
+expected_survivals: []

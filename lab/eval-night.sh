@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# The overnight eval (ADR-0032): every configuration several times, on a laptop left alone, so the
-# results are not shaped by other work on the same CPU. Run it from a terminal you leave open.
+# The overnight eval (ADR-0032): every configuration several times, on the lab machine (infra/lab-ec2)
+# left alone, so the results are not shaped by other work on the same CPU. lab/remote.sh night starts it
+# in tmux there, so a dropped SSH does not stop it.
 #
 # Usage: lab/eval-night.sh check   checks everything the night needs; changes nothing
 #        lab/eval-night.sh score <log folder>   scores a night again (after the ground truth changed),
 #                                  into score-<HHMM>.md in that folder, beside the night's own score.md
-#        lab/eval-night.sh run     the night, most important first, until DEADLINE (default 08:00):
-#          1. boutique-hardened, the control group: baseline, Sonnet 4 times (its own memory, from empty)
-#          2. boutique: baseline, Sonnet 5 times (memory from empty, so each run remembers the ones
-#             before it), the checks plan, the productcatalogservice rollout twice (verify, 2 each)
-#          3. boutique: Opus 3 times, then Haiku 3 times (each series with its own memory, from empty)
-#          4. boutique: a second baseline
+#        lab/eval-night.sh run     the night, most important first, until DEADLINE (default 08:00),
+#                                  every run with Chaos Mesh faults:
+#          1. boutique: the random baseline with seeds 1 to 3 (eval/baseline.py random), then Sonnet 4
+#             times (memory from empty, so each run remembers the ones before it)
+#          2. boutique-hardened, the control group: random with seeds 1 to 3, Sonnet 3 times (its own
+#             memory, from empty), then back to the weak app
+#          3. bank (Bank of Anthos, its own namespace, running beside boutique): Sonnet twice (its own
+#             memory, from empty), random with seed 1
+#        The reduced baseline of the first night is not run again: eval/score.py judges stored runs again,
+#        so its runs are scored against the current ground truth by their ids.
 #        A step starts only if its estimate ends before DEADLINE less FINISH_MIN; a run still going at
 #        DEADLINE less FINISH_MIN is stopped and its change undone. Then the weak app and the memory are
-#        put back, and every series is scored into score.md, each against its own app's ground truth.
+#        put back, and every app's runs are scored into score.md, each against its own ground truth.
 #
 # What you see: before every step a banner (where the night is, what the step does, the time left),
 # then the step live: a model run through lab/watch-run.sh (what the model says, plans and gets back)
-# until WATCH_UNTIL (default 01:00), then one progress line every 5 minutes, so the watching does not
-# load the laptop all night; a run without a model prints every experiment as it ends.
-# cat ~/chaos-night/<stamp>/status shows the same at any time.
+# until WATCH_UNTIL (default 01:00), then one progress line every 5 minutes; a run without a model prints
+# every experiment as it ends. cat ~/chaos-night/<stamp>/status shows the same at any time.
 #
 # Nothing wasted: a model run that fails or runs no experiment counts as a failure, and after
 # MAX_AGENT_FAILURES in a row model runs pause for AGENT_PAUSE_MIN, then one is tried again (a bad key
@@ -28,16 +32,16 @@
 # undo) before the app is switched. If the hardened app cannot come up, the night goes on with the weak
 # app. The night stops only when the lab does not get healthy again, or the disk is almost full.
 #
-# Memory: the agent's memory is the rows of knowledge_chunks for the namespace, and the hardened app runs
-# in the same namespace. So before each series the rows are moved to a table of their own
-# (knowledge_chunks_night_<stamp>_<series>), and at the end the weak app's Sonnet memory is put back:
-# memory built by the current judge. Nothing is dropped; the tables of earlier memory stay.
+# Memory: the agent's memory is the rows of knowledge_chunks for a namespace, and the hardened app runs
+# in the same namespace as the weak one. So before each series the rows of its namespace are moved to a
+# table of their own (knowledge_chunks_night_<stamp>_<series>), and at the end the weak app's Sonnet
+# memory is put back; the bank's memory of the night stays in place. Nothing is dropped.
 #
 # Ctrl+C once: stops after the current step, then puts the weak app and the memory back and scores.
 # Ctrl+C twice: exits at once and prints what is still running. Every child ignores Ctrl+C, so a run is
 # never cut in the middle of an experiment.
 # Logs: ~/chaos-night/<stamp>/: night.log, status, steps.tsv (start, end, step, result, the run it made),
-# vmstat.log and docker-stats.log (the laptop's load, to check a broke against a CPU spike), score.md,
+# vmstat.log and docker-stats.log (the machine's load, to check a broke against a CPU spike), score.md,
 # and one log per step.
 set -uo pipefail
 
@@ -52,9 +56,13 @@ WEAK="$REPO_DIR/lab/apps/boutique"
 HARDENED="$REPO_DIR/lab/apps/boutique-hardened"
 WEAK_TRUTH="$WEAK/ground_truth.yaml"
 HARDENED_TRUTH="$HARDENED/ground_truth.yaml"
+BANK="$REPO_DIR/lab/apps/bank"
+BANK_NAMESPACE="bank"
+BANK_TRUTH="$BANK/ground_truth.yaml"
 SONNET="claude-sonnet-5-5"
-OPUS="claude-opus-5-5"
-HAIKU="claude-haiku-5-5"
+SEEDS="1 2 3"
+# The observe server lab/dev.sh runs for the runs without a model reads both apps.
+export ALLOWED_NAMESPACES="$NAMESPACE,$BANK_NAMESPACE"
 DEADLINE="${DEADLINE:-08:00}"
 FINISH_MIN="${FINISH_MIN:-15}"          # switching back, the memory and the scores
 WATCH_UNTIL="${WATCH_UNTIL:-01:00}"
@@ -74,11 +82,12 @@ STOP=0
 FORCE=0
 APP="weak"               # which app is in the cluster
 CURRENT_MEMORY=""         # the table this series' memory is saved to when it ends
+CURRENT_NAMESPACE=""      # the namespace whose memory that is
 FINAL_MEMORY=""           # the table put back into knowledge_chunks at the end
 AGENT_FAILURES=0
 NO_AGENTS_UNTIL=0         # model runs are skipped until then
 STEP_NO=0
-PLANNED=23
+PLANNED=18
 NIGHT_START=$SECONDS
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG_DIR/night.log"; }
@@ -147,7 +156,7 @@ banner() {
 }
 
 # One step of the night, recorded in steps.tsv with its times and the run it made, so a verdict can be
-# put beside the laptop's load. It starts only if its estimate fits before the deadline.
+# put beside the machine's load. It starts only if its estimate fits before the deadline.
 do_step() {
   local name="$1" estimate="$2" what="$3"; shift 3
   [ "$STOP" -eq 0 ] || return 1
@@ -185,7 +194,8 @@ do_step() {
 }
 
 # Every node schedulable and without a chaos taint, every workload ready, no pending undo (run at once
-# if there are), then a pause so the laptop settles after the pods that just started.
+# if there are), then a pause so the machine settles after the pods that just started. Both apps run
+# in the cluster all night, so both must be healthy.
 healthy() {
   local out="$1" tries
   for tries in $(seq 1 20); do
@@ -200,7 +210,8 @@ healthy() {
       undo_now "$out"
       continue
     fi
-    if [ -z "$bad" ] && TIMEOUT=60 "$SCRIPT_DIR/health-check.sh" "$NAMESPACE" >> "$out" 2>&1; then
+    if [ -z "$bad" ] && TIMEOUT=60 "$SCRIPT_DIR/health-check.sh" "$NAMESPACE" >> "$out" 2>&1 \
+        && TIMEOUT=60 "$SCRIPT_DIR/health-check.sh" "$BANK_NAMESPACE" >> "$out" 2>&1; then
       sleep "$SETTLE_S"
       return 0
     fi
@@ -248,14 +259,14 @@ to_weak() {
   rolled_out "$out"
 }
 
-# Moves the namespace's memory into a new table of its own (a CREATE without IF NOT EXISTS, so a table is
+# Moves a namespace's memory into a new table of its own (a CREATE without IF NOT EXISTS, so a table is
 # never filled twice), leaving knowledge_chunks empty for the namespace.
 save_memory() {
-  local table="$1" out="$2"
+  local table="$1" out="$2" namespace="${3:-$NAMESPACE}"
   sql "BEGIN;
        CREATE TABLE $table (LIKE knowledge_chunks);
-       INSERT INTO $table SELECT * FROM knowledge_chunks WHERE namespace = '$NAMESPACE';
-       DELETE FROM knowledge_chunks WHERE namespace = '$NAMESPACE';
+       INSERT INTO $table SELECT * FROM knowledge_chunks WHERE namespace = '$namespace';
+       DELETE FROM knowledge_chunks WHERE namespace = '$namespace';
        COMMIT;
        SELECT '$table: ' || count(*) || ' rows' FROM $table;" >> "$out" 2>&1
 }
@@ -266,14 +277,16 @@ restore_memory() {
        SELECT 'knowledge_chunks: ' || count(*) || ' rows' FROM knowledge_chunks WHERE namespace = '$NAMESPACE';" >> "$out" 2>&1
 }
 
+# A series of runs on one namespace (the weak app's by default), its memory from empty.
 start_series() {
   CURRENT_MEMORY="knowledge_chunks_night_${STAMP}_$1"
+  CURRENT_NAMESPACE="${2:-$NAMESPACE}"
 }
 
 end_series() {
   local out="$1"
   [ -n "$CURRENT_MEMORY" ] || return 0
-  save_memory "$CURRENT_MEMORY" "$out" && CURRENT_MEMORY=""
+  save_memory "$CURRENT_MEMORY" "$out" "$CURRENT_NAMESPACE" && CURRENT_MEMORY=""
 }
 
 # One progress line of a model run, from the database: its steps, experiments and verdicts so far.
@@ -286,11 +299,13 @@ progress() {
 
 # A model run: a Job from the chart's CronJob, watched live until WATCH_UNTIL, stopped and undone if it
 # is still going at the deadline. It counts as a failure if the Job fails or the run ran no experiment.
+# Called with the model, optionally the app (a folder of lab/apps, boutique by default), and the log.
 agent_run() {
-  local model="$1" out="$2"
+  local model="$1" app="boutique" out="${*: -1}"
+  [ "$#" -lt 3 ] || app="$2"
   local before job="" run="" watch="" starter
   before="$(last_run)"
-  ( trap '' INT TERM; exec env MODEL="$model" "$SCRIPT_DIR/run-agent.sh" ) < /dev/null >> "$out" 2>&1 &
+  ( trap '' INT TERM; exec env MODEL="$model" APP="$app" "$SCRIPT_DIR/run-agent.sh" ) < /dev/null >> "$out" 2>&1 &
   starter=$!
   for _ in $(seq 1 60); do
     job="$(grep -o 'job run-[0-9-]*' "$out" | tail -1 | cut -d' ' -f2)"
@@ -381,7 +396,7 @@ start_load_log() {
   LOAD_PIDS="$LOAD_PIDS $!"
 }
 
-# One table per series: the runs the steps whose names match made, against that app's ground truth.
+# One table: the runs the steps whose names match made, against that app's ground truth.
 score_series() {
   local title="$1" pattern="$2" truth="$3" out="$4" runs
   runs="$(awk -F'\t' -v p="$pattern" '$3 ~ p && $5 ~ /^[0-9]+$/ {print $5}' "$LOG_DIR/steps.tsv" | tr '\n' ' ')"
@@ -395,16 +410,14 @@ score_series() {
   fi
 }
 
-# Every series of the night, each in a table of its own, against its app's ground truth.
+# Every app of the night in a table of its own, the random runs beside Sonnet's, against its ground truth.
 score_night() {
   local out="$1"
   dev_up "$out"
   : > "$LOG_DIR/$SCORE_FILE"
-  score_series "The hardened app, the control group" '^hardened-' "$HARDENED_TRUTH" "$out"
-  score_series "The weak app, Sonnet, memory from empty" '^weak-sonnet-' "$WEAK_TRUTH" "$out"
-  score_series "The weak app, Opus, memory from empty" '^weak-opus-' "$WEAK_TRUTH" "$out"
-  score_series "The weak app, Haiku, memory from empty" '^weak-haiku-' "$WEAK_TRUTH" "$out"
-  score_series "The weak app, without a model (baselines, checks, rollout)" '^weak-(baseline|checks|verify)' "$WEAK_TRUTH" "$out"
+  score_series "The weak app: random (seeds $SEEDS), then Sonnet with memory from empty" '^weak-(random|sonnet)-' "$WEAK_TRUTH" "$out"
+  score_series "The hardened app, the control group: random, then Sonnet" '^hardened-(random|sonnet)-' "$HARDENED_TRUTH" "$out"
+  score_series "The bank: Sonnet, then random (no answer key yet: every broke is to review)" '^bank-' "$BANK_TRUTH" "$out"
   log "scores in $LOG_DIR/$SCORE_FILE"
 }
 
@@ -440,7 +453,7 @@ finish() {
 check() {
   local ok=1
   need() { if ! "$@" >/dev/null 2>&1; then echo "FAIL: $*"; ok=0; else echo "ok:   $*"; fi; }
-  for tool in kubectl jq docker vmstat python3 systemd-inhibit column; do need command -v "$tool"; done
+  for tool in kubectl jq docker vmstat python3 column; do need command -v "$tool"; done
   need [ "$(kubectl config current-context)" = "$CONTEXT" ]
   need [ "$(free_kb)" -ge "$MIN_FREE_KB" ]
   need [ -n "$(next_time "$DEADLINE")" ]
@@ -458,6 +471,10 @@ check() {
   image="$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get cronjob "$RELEASE-orchestrator" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')"
   need sh -c "docker exec chaos-lab-control-plane crictl images -o json | jq -e --arg i '$image' '[.images[].repoTags[]] | any(. == \$i or endswith(\"/\" + \$i))'"
   need sql "SELECT 1"
+  # Chaos Mesh, and the disrupt server offering faults (mcp.levels.disrupt.faults in the chart values).
+  for crd in networkchaos stresschaos podchaos timechaos; do need kubectl --context "$CONTEXT" get crd "$crd.chaos-mesh.org"; done
+  need [ "$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get deploy "$RELEASE-mcp-disrupt" -o json \
+    | jq -r '.spec.template.spec.containers[0].env[] | select(.name == "FAULTS") | .value')" = "true" ]
   need [ "$(pending_undos)" = "0" ]
   need [ "$(sql "SELECT count(*) FROM runs WHERE status = 'running'")" = "0" ]
   # Going back to the weak app removes the hardened fields only if the app was applied with kubectl apply.
@@ -466,12 +483,14 @@ check() {
   need python3 -c "import mcp, psycopg, yaml"
   need "$PYTHON_SCORE" -c "import psycopg, yaml"
   need [ -f "$HARDENED_TRUTH" ]
-  need "$PYTHON_SCORE" -c "import sys; sys.path[:0] = ['$REPO_DIR/eval', '$REPO_DIR/orchestrator']; import score; [score.load_ground_truth(p) for p in ('$WEAK_TRUTH', '$HARDENED_TRUTH')]; assert {'$SONNET', '$OPUS', '$HAIKU'} <= set(score.PRICES)"
+  need [ -f "$BANK_TRUTH" ]
+  need "$PYTHON_SCORE" -c "import sys; sys.path[:0] = ['$REPO_DIR/eval', '$REPO_DIR/orchestrator']; import score; [score.load_ground_truth(p) for p in ('$WEAK_TRUTH', '$HARDENED_TRUTH', '$BANK_TRUTH')]; assert '$SONNET' in score.PRICES"
   need env TIMEOUT=30 "$SCRIPT_DIR/health-check.sh" "$NAMESPACE"
+  need env TIMEOUT=30 "$SCRIPT_DIR/health-check.sh" "$BANK_NAMESPACE"
   need "$SCRIPT_DIR/dev.sh" up
-  echo "memory rows now: $(sql "SELECT count(*) FROM knowledge_chunks WHERE namespace = '$NAMESPACE'")"
+  echo "memory rows now: $(sql "SELECT namespace || ' ' || count(*) FROM knowledge_chunks GROUP BY namespace" | tr '\n' ' ')"
   echo "last run: $(last_run)"
-  echo "laptop memory (MB): $(free -m | awk '/^Mem:/ {print $7 " available of " $2}')"
+  echo "machine memory (MB): $(free -m | awk '/^Mem:/ {print $7 " available of " $2}')"
   # The hardened app runs 3 replicas of every service: what it asks of the nodes.
   kubectl --context "$CONTEXT" kustomize "$HARDENED" | python3 -c '
 import sys, yaml
@@ -508,12 +527,26 @@ night() {
   FINAL_MEMORY="$CURRENT_MEMORY"
   end_series "$LOG_DIR/00-memory.log" || die "saving the memory failed, see $LOG_DIR/00-memory.log"
 
-  # 1. The control group, with its own memory. If it cannot come up, the night goes on with the weak app.
+  # 1. The weak app: random, then Sonnet with memory from empty; this series' memory is what the night leaves.
+  start_series sonnet
+  FINAL_MEMORY="$CURRENT_MEMORY"
+  for seed in $SEEDS; do
+    do_step "weak-random-$seed" 28 "Weak app, no model: 15 changes drawn at random by seed $seed from the agent's toolbox" fixed_run random --seed "$seed"
+  done
+  for i in 1 2 3 4; do
+    do_step "weak-sonnet-$i" 33 "Weak app, Sonnet run $i of 4, remembering the Sonnet runs before it" agent_run "$SONNET"
+  done
+  [ "$STOP" -eq 0 ] || return
+  end_series "$LOG_DIR/memory-sonnet.log" || { STOP=1; return; }
+
+  # 2. The control group, with its own memory. If it cannot come up, the night goes on with the bank.
   start_series hardened
   if do_step to-hardened 12 "Switch to boutique-hardened: 3 replicas, zone spread, PDBs, preStop" to_hardened; then
-    do_step hardened-baseline 25 "Hardened app, no model: delete one pod of every workload, then lose every zone" fixed_run baseline
-    for i in 1 2 3 4; do
-      do_step "hardened-sonnet-$i" 33 "Hardened app, Sonnet run $i of 4, remembering the hardened runs before it" agent_run "$SONNET"
+    for seed in $SEEDS; do
+      do_step "hardened-random-$seed" 28 "Hardened app, no model: 15 changes drawn at random by seed $seed" fixed_run random --seed "$seed"
+    done
+    for i in 1 2 3; do
+      do_step "hardened-sonnet-$i" 33 "Hardened app, Sonnet run $i of 3, remembering the hardened runs before it" agent_run "$SONNET"
     done
   else
     log "the hardened app did not come up: going back to the weak app and on with the night"
@@ -525,36 +558,14 @@ night() {
   fi
   [ "$STOP" -eq 0 ] && [ "$APP" = "weak" ] || return
 
-  # 2. The weak app, Sonnet with memory from empty: this series' memory is what the night leaves.
-  start_series sonnet
-  FINAL_MEMORY="$CURRENT_MEMORY"
-  do_step weak-baseline 25 "Weak app, no model: delete one pod of every workload, then lose every zone" fixed_run baseline
-  for i in 1 2 3 4 5; do
-    do_step "weak-sonnet-$i" 33 "Weak app, Sonnet run $i of 5, remembering the Sonnet runs before it" agent_run "$SONNET"
-  done
-  do_step weak-checks 18 "Weak app, no model: frontend at half its CPU limit (twice), a frontend rollout as its control, emailservice's pod deleted 3 times while home is measured" fixed_run checks
+  # 3. The bank, another application with no change to the code: its memory from empty, and what the
+  # night leaves in its namespace (the memory it had before is kept in a table).
+  start_series bank-before "$BANK_NAMESPACE"
+  end_series "$LOG_DIR/memory-bank-before.log" || { STOP=1; return; }
   for i in 1 2; do
-    do_step "weak-verify-rollout-$i" 9 "Weak app, no model: a rollout of productcatalogservice twice, every journey measured ($i of 2)" fixed_run verify --all-journeys --only productcatalogservice
+    do_step "bank-sonnet-$i" 33 "Bank, Sonnet run $i of 2, remembering the bank runs before it" agent_run "$SONNET" bank
   done
-  [ "$STOP" -eq 0 ] || return
-  end_series "$LOG_DIR/memory-sonnet.log" || { STOP=1; return; }
-
-  # 3. Opus, then Haiku, each with its own memory from empty.
-  start_series opus
-  for i in 1 2 3; do
-    do_step "weak-opus-$i" 38 "Weak app, Opus run $i of 3, remembering the Opus runs before it" agent_run "$OPUS"
-  done
-  [ "$STOP" -eq 0 ] || return
-  end_series "$LOG_DIR/memory-opus.log" || { STOP=1; return; }
-  start_series haiku
-  for i in 1 2 3; do
-    do_step "weak-haiku-$i" 32 "Weak app, Haiku run $i of 3, remembering the Haiku runs before it" agent_run "$HAIKU"
-  done
-  [ "$STOP" -eq 0 ] || return
-  end_series "$LOG_DIR/memory-haiku.log" || { STOP=1; return; }
-
-  # 4. A second baseline: is the baseline itself the same from one run to the next?
-  do_step weak-baseline-2 25 "Weak app, no model, again: is the baseline the same from run to run?" fixed_run baseline
+  do_step bank-random-1 28 "Bank, no model: 15 changes drawn at random by seed 1" fixed_run random --seed 1 --app-dir "$BANK"
 }
 
 case "${1:-}" in
@@ -565,8 +576,8 @@ case "${1:-}" in
     SCORE_FILE="score-$(date +%H%M).md"
     score_night "$LOG_DIR/score.log" ;;
   run)
-    # Keep the laptop awake for the whole night.
-    if [ -z "${EVAL_NIGHT_INHIBITED:-}" ]; then
+    # On a laptop, keep it awake for the whole night; a server without a login session has nothing to inhibit.
+    if [ -z "${EVAL_NIGHT_INHIBITED:-}" ] && systemd-inhibit --list >/dev/null 2>&1; then
       EVAL_NIGHT_INHIBITED=1 exec systemd-inhibit --what=sleep:idle \
         --who=chaos-agent --why="overnight eval" "$0" run
     fi
