@@ -385,7 +385,8 @@ agent_failed() {
 fixed_run() {
   local out="${*: -1}"
   dev_up "$out" || { echo "lab/dev.sh up failed" >> "$out"; return 1; }
-  run_child "$out" "$PYTHON" "$REPO_DIR/eval/baseline.py" "${@:1:$#-1}"
+  # -u: every experiment is printed as it ends, not when the run's output fills a buffer.
+  run_child "$out" "$PYTHON" -u "$REPO_DIR/eval/baseline.py" "${@:1:$#-1}"
 }
 
 start_load_log() {
