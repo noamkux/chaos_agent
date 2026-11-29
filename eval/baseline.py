@@ -1,6 +1,6 @@
 """Fixed experiments without the model, through the same runner and judge as the agent (ADR-0032).
 
-Five plans, and undo:
+Six plans, and undo:
 - baseline: what a script would run, within the agent's budget: one pod deleted of every workload that is
   not protected, then a lost node failure of every zone. The workloads and zones come from the observe
   server, so the plan fits any application, not only the lab's.
@@ -14,6 +14,11 @@ Five plans, and undo:
   journeys must feel it, so a fault that is created but does nothing shows as withstood: a delay and a
   partition limited by to, a delay of every reply, packet loss, CPU and memory stress, a failed pod, a
   killed container and a clock moved. Run before trusting what faults find.
+- load: the two weaknesses the lab plants for load, checked with CPU stress before they enter the
+  ground truth, each twice: currencyservice, whose liveness probe restarts it after one answer slower
+  than 1 s, and productcatalogservice, called on every page; and shippingservice under the same stress
+  as the control, since all three have the same CPU limit of 200m upstream. If the control breaks as
+  productcatalogservice does, stress breaks any service at that limit, and it is a trivial change.
 - verify: the patterns that earlier runs found and the ground truth does not hold yet, each run twice so a
   result is reproduced before it becomes an entry: deleting the only pod of an optional dependency, a
   rollout, a starved optional dependency against the same dependency down, and one pod of two deleted.
@@ -33,6 +38,7 @@ it like any run. Usage, from the repository root, with lab/dev.sh up and its PG*
     python3 eval/baseline.py baseline
     python3 eval/baseline.py random --seed 1
     python3 eval/baseline.py faults
+    python3 eval/baseline.py load
 """
 import argparse
 import asyncio
@@ -184,6 +190,23 @@ def faults_plan(namespace, journeys):
     ]
 
 
+def load_plan(namespace, journeys):
+    """CPU stress on the two services the lab plants for load, each twice, and on a control twice."""
+    def stress(name, hypothesis):
+        return {"hypothesis": hypothesis, "journeys": journeys, "restore_after_s": RESTORE_AFTER_S,
+                "action": {"type": "fault", "namespace": namespace, "kind": "apps/Deployment", "name": name,
+                           "fault": "stress", "params": {"cpu_workers": 2, "cpu_load": 100}}}
+    plan = [
+        stress("currencyservice", "CPU stress in currencyservice: its liveness probe, failing after one answer "
+                                  "slower than 1 s, restarts it, and every journey fails while it restarts."),
+        stress("productcatalogservice", "CPU stress in productcatalogservice, at its limit of 200m: every page "
+                                        "that reads products is slow."),
+        stress("shippingservice", "The control: the same CPU stress in shippingservice, at the same limit with "
+                                  "an upstream liveness probe. Only cart and checkout call it."),
+    ]
+    return [e for e in plan for _ in range(2)]
+
+
 def random_space(namespace, workloads, zones, journeys, faults):
     """Every change of the random plan, in a fixed order, so a seed always draws the same experiments."""
     space = []
@@ -218,7 +241,7 @@ def report(result):
 
 async def main(argv=None):
     parser = argparse.ArgumentParser(description="Fixed experiments without the model (ADR-0032).")
-    parser.add_argument("plan", choices=["baseline", "random", "faults", "verify", "checks", "undo"])
+    parser.add_argument("plan", choices=["baseline", "random", "faults", "load", "verify", "checks", "undo"])
     parser.add_argument("--seed", type=int, default=1, help="for the random plan: which experiments it draws")
     parser.add_argument("--app-dir", type=Path, default=APP_DIR)
     parser.add_argument("--all-journeys", action="store_true",
@@ -248,10 +271,11 @@ async def main(argv=None):
                     plan = [e for e in plan if e["action"]["name"] == args.only]
                 if args.all_journeys:
                     plan = [{**e, "journeys": [j["name"] for j in target["journeys"]]} for e in plan]
-            elif args.plan == "faults":
+            elif args.plan in ("faults", "load"):
                 if not (roe["faults"] and runner.FAULT_TOOLS <= tools):
                     raise RuntimeError("faults are off (RoE or chart values): nothing to check")
-                plan = faults_plan(scope[0], [j["name"] for j in target["journeys"]])
+                make = faults_plan if args.plan == "faults" else load_plan
+                plan = make(scope[0], [j["name"] for j in target["journeys"]])
             elif args.plan == "random":
                 faults = roe["faults"] and runner.FAULT_TOOLS <= tools
                 if not faults:

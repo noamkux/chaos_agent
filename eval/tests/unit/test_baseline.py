@@ -43,3 +43,10 @@ def test_the_faults_plan_tries_every_kind_and_passes_the_runners_rules():
     assert any(e["action"].get("to") for e in plan) and any(not e["action"].get("to") for e in plan)
     assert all(runner.check(e, roe, target, 0) is None for e in plan)
 
+
+def test_the_load_plan_stresses_each_twice_with_a_control():
+    plan = baseline.load_plan("shop", ["home"])
+    names = [e["action"]["name"] for e in plan]
+    assert names == ["currencyservice"] * 2 + ["productcatalogservice"] * 2 + ["shippingservice"] * 2
+    assert all(e["action"]["fault"] == "stress" and e["restore_after_s"] for e in plan)
+
