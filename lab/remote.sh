@@ -4,14 +4,17 @@
 # and reads the instance's address from AWS, since it changes on every start.
 #
 # Usage:
-#   lab/remote.sh status          the instance's state and address
+#   lab/remote.sh status          the instance's state and address, and whether it runs the code on
+#                                 origin/main (and whether this laptop has commits not pushed yet)
 #   lab/remote.sh sync            git pull there, then rebuild only what changed since the last sync:
 #                                 servers/mcp/ loads the MCP image and restarts its servers,
 #                                 orchestrator/ loads its image, the chart, the apps or up.sh run up.sh
 #   lab/remote.sh shell           SSH there, with Grafana's port 3000 forwarded
 #   lab/remote.sh grafana         Grafana on http://localhost:3000 until Ctrl+C
-#   lab/remote.sh night           lab/eval-night.sh check, then run in tmux session "night", which
-#                                 survives a dropped SSH (shell, then tmux attach -t night)
+#   lab/remote.sh night           sync, lab/eval-night.sh check, then run in tmux session "night",
+#                                 which survives a dropped SSH (shell, then tmux attach -t night)
+#   lab/remote.sh dump            pg_dump of the instance's database to ~/chaos-dumps here: the runs
+#                                 and the memory, kept when the instance is destroyed
 #   lab/remote.sh logs [folder]   copy ~/chaos-night/<folder> from there to here; no folder lists them
 #   lab/remote.sh stop | start    stop the instance between sessions (the disk stays, the CPU is not
 #                                 billed), or start it again and wait for the kind nodes
@@ -60,6 +63,34 @@ connect() {
 # The arguments are a command line for the instance's shell, so expanding them here is the point.
 # shellcheck disable=SC2029
 on_lab() { ssh "${SSH_OPTS[@]}" "ubuntu@$IP" "$@"; }
+
+# The short commit on origin/main, and how many commits this laptop has that are not pushed yet.
+main_commit() {
+  git -C "$REPO_DIR" fetch -q origin main
+  git -C "$REPO_DIR" rev-parse --short origin/main
+}
+unpushed() { git -C "$REPO_DIR" rev-list --count origin/main..HEAD; }
+
+cmd_status() {
+  local now ip synced main
+  now="$(state)"
+  if [[ "$now" != "running" ]]; then
+    echo "$now"
+    return
+  fi
+  connect
+  ip="$IP"
+  synced="$(on_lab 'cut -c1-7 ~/.chaos-lab-synced 2>/dev/null || echo none')"
+  main="$(main_commit)"
+  if [[ "$main" == "$synced"* ]]; then
+    echo "running $ip, synced $synced, origin/main $main (up to date)"
+  else
+    echo "running $ip, synced $synced, origin/main $main (behind: lab/remote.sh sync)"
+  fi
+  if [[ "$(unpushed)" -gt 0 ]]; then
+    echo "this laptop has $(unpushed) commit(s) not pushed: they reach the lab only after git push and sync"
+  fi
+}
 
 cmd_sync() {
   connect
@@ -121,6 +152,12 @@ cmd_night() {
     echo "a night is already running there: lab/remote.sh shell, then tmux attach -t night" >&2
     exit 1
   fi
+  # A night on yesterday's code is a night lost: it always starts from what is on origin/main.
+  main_commit >/dev/null
+  if [[ "$(unpushed)" -gt 0 ]]; then
+    echo "warning: this laptop has $(unpushed) commit(s) not pushed; the night runs without them" >&2
+  fi
+  cmd_sync
   on_lab 'cd ~/chaos_agent && lab/eval-night.sh check'
   # exec bash keeps the window open after the night ends, so its last lines can still be read.
   on_lab "tmux new -d -s night 'cd ~/chaos_agent && lab/eval-night.sh run; exec bash'"
@@ -136,6 +173,24 @@ cmd_logs() {
   mkdir -p "$HOME/chaos-night"
   scp -r "${SSH_OPTS[@]}" "ubuntu@$IP:chaos-night/$1" "$HOME/chaos-night/"
   echo "copied to $HOME/chaos-night/$1"
+}
+
+cmd_dump() {
+  connect
+  local dir="$HOME/chaos-dumps" file
+  file="$dir/chaos-$(date +%Y%m%d-%H%M).dump"
+  mkdir -p "$dir"
+  # Through a temporary file, so a dump cut off by a dropped SSH never looks like a whole one.
+  on_lab 'bash -s' >"$file.part" <<'REMOTE'
+kubectl -n chaos-system exec chaos-agent-postgresql-0 -c postgres -- \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc'
+REMOTE
+  if [[ "$(head -c 5 "$file.part")" != "PGDMP" ]]; then
+    echo "the dump is not a pg_dump archive; kept as $file.part" >&2
+    exit 1
+  fi
+  mv "$file.part" "$file"
+  echo "$file ($(du -h "$file" | cut -f1))"
 }
 
 cmd_stop() {
@@ -158,13 +213,14 @@ cmd_start() {
 }
 
 case "${1:-}" in
-  status) echo "$(state) $(public_ip 2>/dev/null || true)" ;;
+  status) cmd_status ;;
   sync) cmd_sync ;;
   shell) cmd_shell ;;
   grafana) cmd_grafana ;;
   night) cmd_night ;;
   logs) cmd_logs "${2:-}" ;;
+  dump) cmd_dump ;;
   stop) cmd_stop ;;
   start) cmd_start ;;
-  *) sed -n '6,18p' "$0" >&2; exit 2 ;;
+  *) sed -n '/^# Usage:/,/^set -euo/p' "$0" | sed '$d' >&2; exit 2 ;;
 esac
