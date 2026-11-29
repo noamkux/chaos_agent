@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Creates the chaos-lab kind cluster, verifies zones, and installs Prometheus and the chaos-agent chart.
+# Creates the chaos-lab kind cluster, verifies zones, deploys the lab's applications, and installs
+# Prometheus, Grafana, the chart's images and the chaos-agent chart. Safe to run again: every step skips
+# or upgrades what is already there, so it also brings up a fresh machine (infra/lab-ec2).
 set -euo pipefail
 
 CLUSTER_NAME="chaos-lab"
@@ -11,7 +13,7 @@ REPO_DIR="$(dirname "$SCRIPT_DIR")"
 CHAOS_NAMESPACE="chaos-system"
 
 # 1. Prerequisites
-for tool in docker kind kubectl helm; do
+for tool in docker kind kubectl helm jq; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "ERROR: $tool is not installed" >&2
     exit 1
@@ -56,6 +58,10 @@ if [ "$zone_count" -ne 3 ]; then
   exit 1
 fi
 
+# 3b. The applications under test, before the chart: the chart creates its RBAC in their namespaces.
+kubectl apply -k "$REPO_DIR/lab/apps/boutique"
+kubectl apply -k "$REPO_DIR/lab/apps/bank"
+
 # 4. Prometheus (simulates the target's existing monitoring)
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts \
   --force-update >/dev/null
@@ -75,6 +81,14 @@ helm upgrade --install grafana grafana-community/grafana \
   --version "$GRAFANA_CHART_VERSION" \
   -f "$SCRIPT_DIR/grafana-values.yaml" \
   --wait --timeout 5m
+
+# 4c. The chart's images, built here and loaded into the control-plane, if it does not have them yet.
+for image in mcp orchestrator; do
+  if ! docker exec "$CLUSTER_NAME-control-plane" crictl images -o json \
+      | jq -e --arg i "chaos-agent-$image:dev" '[.images[].repoTags[]] | any(endswith("/" + $i))' >/dev/null; then
+    "$SCRIPT_DIR/dev.sh" load "$image"
+  fi
+done
 
 # 5. chaos-agent chart (installed the same way a customer would, with lab-specific values)
 helm upgrade --install chaos-agent "$REPO_DIR/charts/chaos-agent" \
