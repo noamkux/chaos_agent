@@ -10,12 +10,12 @@
 #                                  every run with Chaos Mesh faults:
 #          1. boutique: the random baseline with seeds 1 to 3 (eval/baseline.py random), then Sonnet 3
 #             times (memory from empty, so each run remembers the ones before it)
-#          2. boutique-hardened, the control group: random with seeds 1 and 2, Sonnet 3 times (its own
+#          2. boutique-hardened, the control group: random with seeds 1 to 3, Sonnet 3 times (its own
 #             memory, from empty), then back to the weak app
 #        Boutique measures 60 s after every restore (target.yaml), so a run of 15 experiments takes
 #        about 7 minutes more than with 30 s, and the estimates below include it.
 #          3. bank (Bank of Anthos, its own namespace, running beside boutique): Sonnet twice (its own
-#             memory, from empty), random with seed 1
+#             memory, from empty), random with seeds 1 and 2
 #        The reduced baseline of the first night is not run again: eval/score.py judges stored runs again,
 #        so its runs are scored against the current ground truth by their ids.
 #        A step starts only if its estimate ends before DEADLINE less FINISH_MIN; a run still going at
@@ -66,7 +66,8 @@ BANK_NAMESPACE="bank"
 BANK_TRUTH="$BANK/ground_truth.yaml"
 SONNET="claude-sonnet-5-5"
 SEEDS="1 2 3"
-HARDENED_SEEDS="1 2"
+HARDENED_SEEDS="1 2 3"
+BANK_SEEDS="1 2"
 # The observe server lab/dev.sh runs for the runs without a model reads both apps.
 export ALLOWED_NAMESPACES="$NAMESPACE,$BANK_NAMESPACE"
 DEADLINE="${DEADLINE:-08:00}"
@@ -97,7 +98,7 @@ FINAL_MEMORY=""           # the table put back into knowledge_chunks at the end
 AGENT_FAILURES=0
 NO_AGENTS_UNTIL=0         # model runs are skipped until then
 STEP_NO=0
-PLANNED=16
+PLANNED=18
 NIGHT_START=$SECONDS
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG_DIR/night.log"; }
@@ -578,7 +579,9 @@ night() {
   for i in 1 2; do
     do_step "bank-sonnet-$i" 33 "Bank, Sonnet run $i of 2, remembering the bank runs before it" agent_run "$SONNET" bank
   done
-  do_step bank-random-1 28 "Bank, no model: 15 changes drawn at random by seed 1" fixed_run random --seed 1 --app-dir "$BANK"
+  for seed in $BANK_SEEDS; do
+    do_step "bank-random-$seed" 28 "Bank, no model: 15 changes drawn at random by seed $seed" fixed_run random --seed "$seed" --app-dir "$BANK"
+  done
 }
 
 case "${1:-}" in

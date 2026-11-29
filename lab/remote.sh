@@ -114,7 +114,10 @@ fi
 mcp=false; orchestrator=false; up=false
 grep -q '^servers/mcp/' <<<"$changed" && mcp=true
 grep -q '^orchestrator/' <<<"$changed" && orchestrator=true
-grep -qE '^(charts/|lab/apps/|lab/[^/]*-values\.yaml$|lab/kind-config\.yaml$|lab/up\.sh$)' <<<"$changed" && up=true
+# An app's target.yaml, roe.yaml and ground_truth.yaml are read by the runs and the eval, never applied
+# to the cluster, so a change to them alone needs no up.sh.
+grep -vE '^lab/apps/[^/]+/(target|roe|ground_truth)\.yaml$' <<<"$changed" \
+  | grep -qE '^(charts/|lab/apps/|lab/[^/]*-values\.yaml$|lab/kind-config\.yaml$|lab/up\.sh$)' && up=true
 
 if $mcp; then lab/dev.sh load mcp; fi
 if $orchestrator; then lab/dev.sh load orchestrator; fi
