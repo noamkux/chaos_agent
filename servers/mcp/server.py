@@ -19,10 +19,17 @@ TOOLS_BY_LEVEL = {
     
 }
 
+# Faults need Chaos Mesh in the cluster, so the cluster admin turns them on in the chart values
+# (mcp.levels.disrupt.faults); when they are off, the tools are not offered at all.
+FAULT_TOOLS = [disrupt.create_fault, disrupt.delete_fault]
+FAULTS = os.environ.get("FAULTS") == "true"
+
 mcp = MCPServer(f"chaos-agent-{LEVEL}")
 
 # like @mcp.tool() but in a loop
 for tool in TOOLS_BY_LEVEL[LEVEL]:
+    if tool in FAULT_TOOLS and not FAULTS:
+        continue
     mcp.tool()(tool)
 
 

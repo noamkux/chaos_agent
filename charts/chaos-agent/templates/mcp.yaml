@@ -66,6 +66,11 @@ spec:
             {{- end }}
             - name: NODE_ACTIONS
               value: {{ $nodeActions | quote }}
+            {{- if not (kindIs "bool" ($config.faults | default false)) }}
+            {{- fail "mcp.levels.disrupt.faults must be true or false" }}
+            {{- end }}
+            - name: FAULTS
+              value: {{ $config.faults | default false | quote }}
             {{- end }}
             {{- with $config.limits }}
             - name: LONGEST_K6_RUN_S

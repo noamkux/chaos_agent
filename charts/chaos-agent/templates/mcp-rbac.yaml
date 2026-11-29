@@ -86,6 +86,43 @@ subjects:
     namespace: {{ .Release.Namespace }}
 {{- end }}
 
+{{- /* Chaos Mesh faults for the disrupt server, only in the allowed namespaces: read, create and delete its
+four fault kinds. Reads are not left to the view ClusterRole, which covers Chaos Mesh only if its chart
+aggregates to it. What a fault may select is limited by the admission policy. */ -}}
+{{- if and .Values.mcp.levels.disrupt.enabled .Values.mcp.levels.disrupt.faults }}
+{{- $name := include "chaos-agent.mcp.fullname" (list $root "disrupt") }}
+{{- range $namespace := .Values.mcp.allowedNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-faults
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "chaos-agent.mcp.selectorLabels" (list $root "disrupt") | nindent 4 }}
+rules:
+  - apiGroups: [chaos-mesh.org]
+    resources: [networkchaos, stresschaos, podchaos, timechaos]
+    verbs: [get, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-faults
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "chaos-agent.mcp.selectorLabels" (list $root "disrupt") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-faults
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $root.Release.Namespace }}
+{{- end }}
+{{- end }}
+
 {{- /* The observe server reads the namespaces through the built-in view ClusterRole (no Secrets),
 and nodes cluster-wide (read only), to know which node and zone every pod runs on. */ -}}
 {{- if .Values.mcp.levels.observe.enabled }}

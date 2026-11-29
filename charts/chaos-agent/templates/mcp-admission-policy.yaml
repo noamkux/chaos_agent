@@ -29,11 +29,38 @@ spec:
       expression: >-
         request.operation == "CREATE" && request.resource.group == "" && request.resource.resource == "pods"
         && has(request.subResource) && request.subResource == "eviction"
+    # The four Chaos Mesh kinds the server creates and deletes as faults.
+    - name: fault
+      expression: >-
+        request.resource.group == "chaos-mesh.org"
+        && request.resource.resource in ["networkchaos", "stresschaos", "podchaos", "timechaos"]
   validations:
     - expression: >-
         variables.snapshotSecret || variables.podEviction || (!has(request.subResource) && (request.operation == "UPDATE"
-        || (request.operation == "DELETE" && request.resource.group == "" && request.resource.resource == "pods")))
-      message: "the disrupt server may only update objects, delete and evict pods, and manage its own snapshots"
+        || (request.operation == "DELETE" && request.resource.group == "" && request.resource.resource == "pods")
+        {{- if .Values.mcp.levels.disrupt.faults }}
+        || (variables.fault && request.operation in ["CREATE", "DELETE"])
+        {{- end }}))
+      message: "the disrupt server may only update objects, delete and evict pods, and manage its own snapshots and faults"
+    # A Chaos Mesh object chooses its pods by its selector, in any namespace, and a Schedule or a Workflow
+    # creates faults of its own: none may be changed, only the server's own faults created and deleted.
+    - expression: >-
+        request.resource.group != "chaos-mesh.org" || (variables.fault && request.operation in ["CREATE", "DELETE"])
+      message: "Chaos Mesh objects may only be created and deleted as faults, never changed"
+    - expression: >-
+        !variables.fault || request.operation != "CREATE" || (
+        has(object.metadata.labels) && object.metadata.labels[?"chaos-agent.io/fault"].orValue("") == "true"
+        && has(object.spec.selector) && has(object.spec.selector.namespaces)
+        && object.spec.selector.namespaces == [request.namespace]
+        && !has(object.spec.selector.pods) && !has(object.spec.selector.nodes)
+        && (!has(object.spec.target) || (has(object.spec.target.selector)
+            && has(object.spec.target.selector.namespaces) && object.spec.target.selector.namespaces == [request.namespace]
+            && !has(object.spec.target.selector.pods) && !has(object.spec.target.selector.nodes))))
+      message: "a fault must carry the chaos-agent.io/fault label and select pods only in its own namespace, by label"
+    - expression: >-
+        !variables.fault || request.operation != "DELETE"
+        || (has(oldObject.metadata.labels) && oldObject.metadata.labels[?"chaos-agent.io/fault"].orValue("") == "true")
+      message: "only faults the chaos agent created may be deleted"
     - expression: >-
         variables.snapshotSecret || !(request.resource.group == ""
         && request.resource.resource in ["secrets", "persistentvolumeclaims", "serviceaccounts"])

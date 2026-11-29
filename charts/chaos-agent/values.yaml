@@ -45,6 +45,11 @@ mcp:
       # reaches every namespace. Anything but none grants get and patch on nodes cluster-wide; the
       # admission policy allows only spec.unschedulable and chaos-agent.io/ taints to change.
       nodeActions: none
+      # Chaos Mesh faults (network, stress, pod, time) in the pods of allowedNamespaces; needs Chaos
+      # Mesh in the cluster. true grants get, create and delete on its four fault kinds there, and the
+      # admission policy allows only faults labeled by the server, selecting pods by label in their
+      # own namespace. false: the server does not offer the fault tools at all.
+      faults: false
   resources:
     requests:
       cpu: 100m
