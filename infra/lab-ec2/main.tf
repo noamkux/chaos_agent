@@ -64,5 +64,11 @@ resource "aws_instance" "lab" {
     http_put_response_hop_limit = 1
   }
 
+  # A newer Ubuntu image or an edited user-data.sh would replace or restart a running lab on the next
+  # apply; they take effect on the next fresh machine (destroy, then apply) instead.
+  lifecycle {
+    ignore_changes = [ami, user_data]
+  }
+
   tags = { Name = "chaos-lab" }
 }

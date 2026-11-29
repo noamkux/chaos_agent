@@ -7,8 +7,13 @@ set -euxo pipefail
 KIND_VERSION=v0.32.0
 
 apt-get update
-apt-get install -y docker.io jq git python3-venv python3-pip make unzip
+# docker-buildx: without it docker build falls back to the legacy builder, which creates WORKDIR as
+# root, and the Chainguard build stage (nonroot) cannot write the venv there.
+apt-get install -y docker.io docker-buildx jq git python3-venv python3-pip make unzip tmux
 usermod -aG docker ubuntu
+# tmux with mouse scrolling, and enough history to scroll back through a whole up.sh.
+printf 'set -g mouse on\nset -g history-limit 50000\n' > /home/ubuntu/.tmux.conf
+chown ubuntu:ubuntu /home/ubuntu/.tmux.conf
 systemctl enable --now docker
 
 # kind nodes share the host's inotify limits; low ones make pods fail at random.
