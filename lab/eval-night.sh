@@ -3,6 +3,8 @@
 # results are not shaped by other work on the same CPU. Run it from a terminal you leave open.
 #
 # Usage: lab/eval-night.sh check   checks everything the night needs; changes nothing
+#        lab/eval-night.sh score <log folder>   scores a night again (after the ground truth changed),
+#                                  into score-<HHMM>.md in that folder, beside the night's own score.md
 #        lab/eval-night.sh run     the night, most important first, until DEADLINE (default 08:00):
 #          1. boutique-hardened, the control group: baseline, Sonnet 4 times (its own memory, from empty)
 #          2. boutique: baseline, Sonnet 5 times (memory from empty, so each run remembers the ones
@@ -66,6 +68,7 @@ POLL_S="${POLL_S:-15}"                  # how often a model run's Job is checked
 STAMP="${STAMP:-$(date +%Y%m%d_%H%M)}"
 LOG_DIR="${LOG_DIR:-$HOME/chaos-night/$STAMP}"
 PYTHON_SCORE="$REPO_DIR/.venv/bin/python"
+SCORE_FILE="${SCORE_FILE:-score.md}"
 
 STOP=0
 FORCE=0
@@ -383,13 +386,26 @@ score_series() {
   local title="$1" pattern="$2" truth="$3" out="$4" runs
   runs="$(awk -F'\t' -v p="$pattern" '$3 ~ p && $5 ~ /^[0-9]+$/ {print $5}' "$LOG_DIR/steps.tsv" | tr '\n' ' ')"
   [ -n "$runs" ] || return 0
-  printf '## %s\n\n' "$title" >> "$LOG_DIR/score.md"
+  printf '## %s\n\n' "$title" >> "$LOG_DIR/$SCORE_FILE"
   # shellcheck disable=SC2086  # one argument per run
-  if (cd "$REPO_DIR" && "$PYTHON_SCORE" eval/score.py $runs --ground-truth "$truth") >> "$LOG_DIR/score.md" 2>> "$out"; then
-    printf '\n' >> "$LOG_DIR/score.md"
+  if (cd "$REPO_DIR" && "$PYTHON_SCORE" eval/score.py $runs --ground-truth "$truth") >> "$LOG_DIR/$SCORE_FILE" 2>> "$out"; then
+    printf '\n' >> "$LOG_DIR/$SCORE_FILE"
   else
     log "ERROR: scoring $title (runs $runs) failed, see $out"
   fi
+}
+
+# Every series of the night, each in a table of its own, against its app's ground truth.
+score_night() {
+  local out="$1"
+  dev_up "$out"
+  : > "$LOG_DIR/$SCORE_FILE"
+  score_series "The hardened app, the control group" '^hardened-' "$HARDENED_TRUTH" "$out"
+  score_series "The weak app, Sonnet, memory from empty" '^weak-sonnet-' "$WEAK_TRUTH" "$out"
+  score_series "The weak app, Opus, memory from empty" '^weak-opus-' "$WEAK_TRUTH" "$out"
+  score_series "The weak app, Haiku, memory from empty" '^weak-haiku-' "$WEAK_TRUTH" "$out"
+  score_series "The weak app, without a model (baselines, checks, rollout)" '^weak-(baseline|checks|verify)' "$WEAK_TRUTH" "$out"
+  log "scores in $LOG_DIR/$SCORE_FILE"
 }
 
 # Whatever happened, the night ends with the weak app in the cluster and the memory put back.
@@ -412,14 +428,7 @@ finish() {
       || log "ERROR: putting the memory back failed, see $out"
   fi
   if [ -s "$LOG_DIR/steps.tsv" ] && [ -x "$PYTHON_SCORE" ]; then
-    dev_up "$out"
-    : > "$LOG_DIR/score.md"
-    score_series "The hardened app, the control group" '^hardened-' "$HARDENED_TRUTH" "$out"
-    score_series "The weak app, Sonnet, memory from empty" '^weak-sonnet-' "$WEAK_TRUTH" "$out"
-    score_series "The weak app, Opus, memory from empty" '^weak-opus-' "$WEAK_TRUTH" "$out"
-    score_series "The weak app, Haiku, memory from empty" '^weak-haiku-' "$WEAK_TRUTH" "$out"
-    score_series "The weak app, without a model (baselines, checks, rollout)" '^weak-(baseline|checks|verify)' "$WEAK_TRUTH" "$out"
-    log "scores in $LOG_DIR/score.md"
+    score_night "$out"
   fi
   # shellcheck disable=SC2086
   kill ${LOAD_PIDS:-} 2>/dev/null
@@ -550,6 +559,11 @@ night() {
 
 case "${1:-}" in
   check) mkdir -p "$LOG_DIR" && check ;;
+  score)
+    [ -n "${2:-}" ] && [ -s "$2/steps.tsv" ] || { echo "usage: $0 score <night log folder with steps.tsv>" >&2; exit 2; }
+    LOG_DIR="$(cd "$2" && pwd)"
+    SCORE_FILE="score-$(date +%H%M).md"
+    score_night "$LOG_DIR/score.log" ;;
   run)
     # Keep the laptop awake for the whole night.
     if [ -z "${EVAL_NIGHT_INHIBITED:-}" ]; then
@@ -557,5 +571,5 @@ case "${1:-}" in
         --who=chaos-agent --why="overnight eval" "$0" run
     fi
     night ;;
-  *) echo "usage: $0 check | run" >&2; exit 2 ;;
+  *) echo "usage: $0 check | run | score <log folder>" >&2; exit 2 ;;
 esac

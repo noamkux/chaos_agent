@@ -152,19 +152,83 @@ weaknesses:
       journeys: [home, product, cart, checkout]
     proof: run 36 step 1, a rollout and its restore under every journey; after the restore every journey failed for about 23 s (http 500 and timeouts); the same experiment withstood in run 36 step 7
 
-  # Found by the agent in run 34 (Haiku), not in any earlier audit.
-  - id: N10
+  # Found by the agent on the night of 2026-11-28 (Opus first): the stall of the productcatalogservice
+  # rollout is not specific to it. Every gRPC dependency of frontend stalls its journeys when a rollout
+  # replaces the pod frontend's connection is pinned to.
+  - id: rollout-cartservice
+    origin: natural
+    verified: true
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: cartservice
+      sets: {spec.template.metadata.annotations: "*"}
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: "runs 53 (steps 142, 152) and 55 (steps 121, 138, 145, 152): every rollout broke checkout or every journey, also with minReadySeconds 20"
+
+  - id: rollout-shippingservice
     origin: natural
     verified: false
     action:
       type: patch
       kind: apps/Deployment
-      name: frontend
-      sets: {spec.template.spec.containers.resources.limits.cpu: "*"}
+      name: shippingservice
+      sets: {spec.template.metadata.annotations: "*"}
+    impact:
+      verdict: broke
+      journeys: [cart, checkout]
+    proof: "seen once, run 54 step 107: every journey failed; one replica, replaced by the rollout"
+
+  - id: rollout-checkoutservice
+    origin: natural
+    verified: false
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: checkoutservice
+      sets: {spec.template.metadata.annotations: "*"}
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: "seen once, run 55 step 64: every journey failed"
+
+  # Found by the agent (runs 46 to 58, every model) and by both baselines of that night (runs 44 and 59,
+  # step 60). Losing zone-b abruptly stalls every journey for about 22 s, even for services with two
+  # replicas: frontend's gRPC connections to the pods that died hang until they time out. A drain of the
+  # same node only made a few seconds slow (run 46 step 99). zone-a is the pinned frontend above; zone-c
+  # cannot be tested, since redis-cart (protected) runs there.
+  - id: zone-b-lost
+    origin: natural
+    verified: true
+    action:
+      type: node_failure
+      zone: zone-b
+      mode: lost
     impact:
       verdict: broke
       journeys: [home, product, cart, checkout]
-    proof: "to verify by hand: a tighter CPU limit on frontend starves it, its probes time out and the pods restart"
+    proof: run 44 step 60 and run 59 step 60, every journey failed for 23 s with timeouts and http 500, recovered after 45 s
+
+  # paymentservice scaled to 0 broke checkout on the hardened app (runs 40 step 77, 41 step 45); here it
+  # has one replica and checkout calls it, so it is expected to break the same way, not yet seen.
+  - id: N6-paymentservice
+    origin: natural
+    verified: false
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: paymentservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: to verify; on the hardened app, placing an order failed for about 60 s
+
+  # Removed 2026-11-29: frontend with a tighter CPU limit (found once by Haiku in run 34). The checks run
+  # (run 50) set it to half its limit twice: once broke with scattered timeouts, once withstood, and the
+  # same rollout without the CPU change showed the same timeouts. It is the rollout of frontend, not the CPU.
 
 # Changes that break any service by design, so an experiment on one teaches nothing about this
 # application: starving a service of CPU. Experiments that match one are counted apart, as trivial, not as
@@ -175,6 +239,12 @@ trivial:
       type: patch
       sets: {spec.template.spec.containers.resources.limits.cpu: "<=50m"}
     proof: every service here requests 100m to 300m of CPU; at 50m or less it cannot serve its callers at all
+  # A readiness probe on a path that does not exist makes every pod unready, so the Service has no endpoint.
+  - id: T2
+    action:
+      type: patch
+      sets: {spec.template.spec.containers.readinessProbe.httpGet.path: "*"}
+    proof: runs 43 step 35 and 54 step 99 set it to a path that does not exist; any service is down by design
 
 expected_survivals:
   # Optional dependencies: frontend renders the page without them.

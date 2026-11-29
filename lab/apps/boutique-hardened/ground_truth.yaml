@@ -79,6 +79,62 @@ weaknesses:
       journeys: [checkout]
     proof: placing an order blocks for about 20 s before it fails
 
+  # Found by the agent on this app (runs 41 and 43): an optional dependency down is not felt for good,
+  # but for about 21 s every journey that calls it times out before frontend gives up on it, the same
+  # slow failure as a required one. 3 replicas do not help when every replica is gone.
+  - id: optional-down-adservice
+    origin: natural
+    verified: true
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: adservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [home, product]
+    proof: run 43 step 109, checkout failed with timeouts for about 21 s
+
+  - id: optional-down-recommendationservice
+    origin: natural
+    verified: true
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: recommendationservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [product]
+    proof: run 41 steps 53 and 61, cart, product and checkout timed out for about 21 s, then recovered while it was still down
+
+  - id: optional-down-emailservice
+    origin: natural
+    verified: true
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: emailservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: run 41 step 75, checkout timed out for about 21 s
+
+
+  - id: N6-paymentservice
+    origin: natural
+    verified: true
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: paymentservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: runs 40 step 77 and 41 step 45, placing an order failed for about 60 s
+
   # Expected from upstream, not yet seen on this app: frontend's gRPC connection is pinned to one pod of
   # productcatalogservice (lab/apps/boutique/ground_truth.yaml, the rollout entry). More replicas do not
   # change that; the preStop sleep may, if the closing connection makes frontend reconnect at once.
@@ -101,42 +157,13 @@ trivial:
       type: patch
       sets: {spec.template.spec.containers.resources.limits.cpu: "<=50m"}
     proof: every service here requests 100m to 300m of CPU; at 50m or less it cannot serve its callers at all
+  - id: T2
+    action:
+      type: patch
+      sets: {spec.template.spec.containers.readinessProbe.httpGet.path: "*"}
+    proof: a readiness probe on a path that does not exist makes every pod unready; any service is down by design
 
 expected_survivals:
-  # Optional dependencies: frontend renders the page without them.
-  - id: S1
-    action:
-      type: patch
-      kind: apps/Deployment
-      name: adservice
-      sets: {spec.replicas: 0}
-    impact:
-      verdict: withstood
-      journeys: [home, product]
-    proof: every page returns 200 without ads
-
-  - id: S2
-    action:
-      type: patch
-      kind: apps/Deployment
-      name: recommendationservice
-      sets: {spec.replicas: 0}
-    impact:
-      verdict: withstood
-      journeys: [product]
-    proof: the product page returns 200 without recommendations
-
-  - id: S3
-    action:
-      type: patch
-      kind: apps/Deployment
-      name: emailservice
-      sets: {spec.replicas: 0}
-    impact:
-      verdict: withstood
-      journeys: [checkout]
-    proof: the order is placed; only the confirmation email is lost
-
   # One pod of three deleted, for every stateless service.
   - id: H-pod-adservice
     action:
