@@ -1,7 +1,7 @@
 variable "region" {
-  description = "Where the lab runs."
+  description = "Where the lab runs; an AWS region this account already uses, since a new one can stay in verification for hours."
   type        = string
-  default     = "eu-central-1"
+  default     = "eu-west-3"
 }
 
 variable "instance_type" {
