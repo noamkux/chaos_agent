@@ -15,3 +15,12 @@ output "security_group_id" {
 output "region" {
   value = var.region
 }
+
+output "instance_id" {
+  description = "For lab/remote.sh: it reads the address from AWS, since it changes on every start."
+  value       = aws_instance.lab.id
+}
+
+output "private_key_path" {
+  value = pathexpand(var.private_key_path)
+}
