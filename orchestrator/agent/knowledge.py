@@ -50,14 +50,21 @@ def describe_action(action):
     target = f"{action.get('kind')} {action.get('name')}"
     if action.get("type") == "patch":
         return f"patch of {target}: {json.dumps(action.get('patch'), sort_keys=True)}"
+    if action.get("type") == "fault":
+        params = ", ".join(f"{key} {value}" for key, value in sorted((action.get("params") or {}).items()))
+        to = f", to {action.get('kind')} {action['to']}" if action.get("to") else ""
+        return f"fault {action.get('fault')}" + (f" ({params})" if params else "") + f" on {target}{to}"
     return f"{action.get('type')} on {target}"
 
 
 def affected_workloads(action, result):
-    """The workloads an experiment touched: its target, or for a node failure every workload whose pods
-    moved (placement_events), since a drain of a node is what takes those workloads down."""
+    """The workloads a change touched: its target, and for a network fault limited by to, the workload on
+    the other side, which is the dependency that was slow or cut off; for a node failure, every workload
+    whose pods moved (placement_events), since a drain of a node is what takes those workloads down."""
     if action.get("type") != "node_failure":
-        return [workload_of(action["kind"], action["name"])] if action.get("kind") and action.get("name") else []
+        if not (action.get("kind") and action.get("name")):
+            return []
+        return [workload_of(action["kind"], name) for name in (action["name"], action.get("to")) if name]
     names = set()
     for event in result.get("placement_events") or []:
         # "boutique/apps/Deployment/frontend": the namespace has its own column.
@@ -88,18 +95,21 @@ def experiment_chunks(run_id, namespace, steps):
         if verdict not in REMEMBERED_VERDICTS:
             continue
         action = args.get("action") or {}
-        lines = [f"run {run_id} step {row['step']} ({row['started_at']:%Y-%m-%d}): {describe_action(action)}.",
+        # A second change made and restored with the first (second_change): remembered as one experiment of both.
+        second = args.get("second_change") or {}
+        described = describe_action(action) + (f", together with {describe_action(second)}" if second else "")
+        lines = [f"run {run_id} step {row['step']} ({row['started_at']:%Y-%m-%d}): {described}.",
                  f"Hypothesis: {args.get('hypothesis', '')}",
                  f"Verdict: {verdict}."]
         if verdict == "inconclusive":
             lines.append(f"Reason: {result.get('reason')}.")
         lines += journey_lines(result)
-        workloads = affected_workloads(action, result)
+        workloads = sorted(set(affected_workloads(action, result)) | set(affected_workloads(second, result) if second else ()))
         if workloads:
             lines.append("Workloads affected: " + ", ".join(workloads) + ".")
         content = "\n".join(lines)
         chunks.append({"namespace": namespace, "kind": "experiment", "run_id": run_id, "step": row["step"],
-                       "workloads": workloads, "action_type": action.get("type"), "verdict": verdict,
+                       "workloads": workloads, "action_type": "combined" if second else action.get("type"), "verdict": verdict,
                        "content": content, "content_hash": content_hash(content)})
     return chunks
 

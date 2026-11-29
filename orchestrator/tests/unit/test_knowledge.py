@@ -56,6 +56,31 @@ def test_a_node_failure_remembers_every_workload_whose_pods_moved():
     assert "node_failure (drain) of zone zone-a" in chunk["content"]
 
 
+FAULT = {"type": "fault", "namespace": "boutique", "kind": "apps/Deployment", "name": "frontend",
+         "fault": "network", "params": {"action": "delay", "latency": "300ms", "pods": "one"},
+         "to": "productcatalogservice"}
+
+
+def test_a_fault_names_its_parameters_and_remembers_the_workload_it_slowed():
+    [chunk] = knowledge.experiment_chunks(61, "boutique", [step(8, FAULT, {"verdict": "broke"})])
+    assert "fault network (action delay, latency 300ms, pods one) on apps/Deployment frontend, " \
+           "to apps/Deployment productcatalogservice." in chunk["content"]
+    assert chunk["workloads"] == ["apps/Deployment/frontend", "apps/Deployment/productcatalogservice"]
+    assert chunk["action_type"] == "fault"
+
+
+def test_two_changes_together_are_one_combined_experiment_of_both():
+    row = step(9, FAULT, {"verdict": "broke"})
+    row["input"]["second_change"] = {"type": "delete_pod", "namespace": "boutique", "kind": "apps/Deployment",
+                            "name": "cartservice"}
+    [chunk] = knowledge.experiment_chunks(61, "boutique", [row])
+    assert "to apps/Deployment productcatalogservice, together with delete_pod on apps/Deployment cartservice." \
+           in chunk["content"]
+    assert chunk["workloads"] == ["apps/Deployment/cartservice", "apps/Deployment/frontend",
+                                  "apps/Deployment/productcatalogservice"]
+    assert chunk["action_type"] == "combined"
+
+
 def test_a_summary_is_one_chunk_per_section():
     summary = "I ran 13 experiments.\n\n## Confirmed\n- frontend is pinned\n\n### Unconfirmed\n- cart\n\n## Next\n- payment"
     chunks = knowledge.summary_chunks(31, "boutique", summary)

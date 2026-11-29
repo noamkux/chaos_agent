@@ -112,16 +112,16 @@ def test_a_fault_needs_a_restore_time(roe, target):
 
 def test_two_changes_together(roe, target):
     also = {"type": "delete_pod", "namespace": "shop", "kind": "apps/Deployment", "name": "web"}
-    assert runner.check({**fault(), "also": also}, roe, target, 0) is None
+    assert runner.check({**fault(), "second_change": also}, roe, target, 0) is None
     # A deleted pod alone needs no restore time; with a fault it does.
     combined = {**experiment(type="delete_pod"), "restore_after_s": None,
-                "also": {"type": "fault", "namespace": "shop", "kind": "apps/Deployment", "name": "api",
+                "second_change": {"type": "fault", "namespace": "shop", "kind": "apps/Deployment", "name": "api",
                          "fault": "stress", "params": {"cpu_load": 80}}}
     assert "restore_after_s" in runner.check(combined, roe, target, 0)
-    assert "also: " in runner.check({**fault(), "also": {**also, "name": "db"}}, roe, target, 0)
-    assert "also must be" in runner.check({**fault(), "also": {"type": "node_failure", "zone": "zone-a"}}, roe, target, 0)
+    assert "second_change: " in runner.check({**fault(), "second_change": {**also, "name": "db"}}, roe, target, 0)
+    assert "second_change must be" in runner.check({**fault(), "second_change": {"type": "node_failure", "zone": "zone-a"}}, roe, target, 0)
     zone = {"hypothesis": "losing zone-a", "action": {"type": "node_failure", "zone": "zone-a", "mode": "drain"},
-            "journeys": ["home"], "restore_after_s": 60, "also": also}
+            "journeys": ["home"], "restore_after_s": 60, "second_change": also}
     assert "cannot be combined" in runner.check(zone, roe, target, 0)
 
 

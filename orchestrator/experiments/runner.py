@@ -13,7 +13,7 @@ import mcp_client
 
 RUN_EXPERIMENT_NAME = "run_experiment"
 ACTIONS = ["patch", "delete_pod", "node_failure", "fault"]
-# What can be combined into one experiment (also): changes to workloads, not a node failure.
+# What can be combined into one experiment (second_change): changes to workloads, not a node failure.
 COMBINABLE = ["patch", "delete_pod", "fault"]
 # The faults Chaos Mesh runs (ADR-0015), and the kind of object each is.
 FAULTS = {"network": "chaos-mesh.org/NetworkChaos", "stress": "chaos-mesh.org/StressChaos",
@@ -54,8 +54,8 @@ FAULT_TEXT = (
     "dies and restarts in place); time {offset: +1h, -30m} (the pods' clock moved, for tokens and "
     "certificates that expire); every fault takes pods: all or one).")
 
-ALSO_TEXT = (
-    " also: a second change, of type patch, delete_pod or fault, made right after the first and restored "
+SECOND_CHANGE_TEXT = (
+    " second_change: a second change, of type patch, delete_pod or fault, made right after the first and restored "
     "with it, for failures that come together (a dependency slow while a pod of the caller restarts). Use "
     "it once a single change has held, to find out whether two together break what each one alone does not.")
 
@@ -79,7 +79,7 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
             "Actions: patch (a strategic merge patch on any object in scope; it is snapshotted first and "
             "restored after restore_after_s), delete_pod (one running pod of a workload; its controller replaces "
             "it, nothing is restored)" + (NODE_FAILURE_TEXT if node_actions != "none" else ".") +
-            (FAULT_TEXT if faults else "") + ALSO_TEXT +
+            (FAULT_TEXT if faults else "") + SECOND_CHANGE_TEXT +
             " The timeline has one character per second: . ok, s slow, x failed, "
             "_ no answer, | the action and the restore."
         ),
@@ -108,7 +108,7 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
                     },
                     "required": ["type"],
                 },
-                "also": {"type": "object", "description": "Optional: a second change (patch, delete_pod or fault), "
+                "second_change": {"type": "object", "description": "Optional: a second change (patch, delete_pod or fault), "
                                                        "with the same fields as action, made right after it and restored with it."},
                 "journeys": {"type": "array", "items": {"type": "string", "enum": journey_names},
                              "description": "The journeys to measure, from the profile."},
@@ -131,30 +131,30 @@ def check(args, roe, target, done):
         return f"the run already ran its {roe['max_experiments']} experiments"
     if action.get("type") not in ACTIONS:
         return f"action.type must be one of {ACTIONS}"
-    also = args.get("also")
+    second = args.get("second_change")
     if action["type"] == "node_failure":
         # Which nodes, and whether protected workloads run on them, is checked against the placement
         # in run_experiment, just before anything is touched.
         error = node_failure.check(action, roe)
         if error:
             return error
-        if also:
-            return "a node failure cannot be combined with another change (also)"
+        if second:
+            return "a node failure cannot be combined with a second change (second_change)"
     else:
         error = check_change(action, roe)
         if error:
             return error
-    if also is not None:
-        if not isinstance(also, dict) or also.get("type") not in COMBINABLE:
-            return f"also must be a second change of type {', '.join(COMBINABLE)}"
-        error = check_change(also, roe)
+    if second is not None:
+        if not isinstance(second, dict) or second.get("type") not in COMBINABLE:
+            return f"second_change must be a change of type {', '.join(COMBINABLE)}"
+        error = check_change(second, roe)
         if error:
-            return f"also: {error}"
+            return f"second_change: {error}"
     if not names or any(name not in profile for name in names):
         return f"journeys must be names from the profile: {sorted(profile)}"
     if not roe["allow_write_journeys"] and any(profile[name].get("writes") for name in names):
         return "journeys that write data are not allowed by the Rules of Engagement"
-    if {action["type"], (also or {}).get("type")} & {"patch", "fault", "node_failure"}:
+    if {action["type"], (second or {}).get("type")} & {"patch", "fault", "node_failure"}:
         restore_after = args.get("restore_after_s")
         if not config.positive_int(restore_after) or restore_after > roe["max_restore_after_s"]:
             return f"restore_after_s must be 1 to {roe['max_restore_after_s']}"
@@ -284,7 +284,7 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     steady = target["steady_state"]
     entry = target["entrypoint"]
     settings = target["measurement"]
-    parts = [action] + ([args["also"]] if args.get("also") else [])
+    parts = [action] + ([args["second_change"]] if args.get("second_change") else [])
     restore_after = (args.get("restore_after_s", 0)
                      if {p["type"] for p in parts} & {"patch", "fault", "node_failure"} else 0)
 
