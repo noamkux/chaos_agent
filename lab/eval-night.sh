@@ -75,6 +75,10 @@ SETTLE_S="${SETTLE_S:-90}"              # after the app is healthy, before the n
 POLL_S="${POLL_S:-15}"                  # how often a model run's Job is checked
 STAMP="${STAMP:-$(date +%Y%m%d_%H%M)}"
 LOG_DIR="${LOG_DIR:-$HOME/chaos-night/$STAMP}"
+# The lab's scripts run the code from this folder with the packages of .venv (made once:
+# python3 -m venv .venv && .venv/bin/pip install kubernetes mcp 'psycopg[binary]' pyyaml pgvector).
+PYTHON="${PYTHON:-$( [ -x "$REPO_DIR/.venv/bin/python" ] && echo "$REPO_DIR/.venv/bin/python" || echo python3 )}"
+export PYTHON
 PYTHON_SCORE="$REPO_DIR/.venv/bin/python"
 SCORE_FILE="${SCORE_FILE:-score.md}"
 
@@ -227,7 +231,7 @@ dev_up() { "$SCRIPT_DIR/dev.sh" up >> "$1" 2>&1 && eval "$("$SCRIPT_DIR/dev.sh" 
 undo_now() {
   local out="$1"
   dev_up "$out" || return 1
-  run_child "$out" python3 "$REPO_DIR/eval/baseline.py" undo > /dev/null
+  run_child "$out" "$PYTHON" "$REPO_DIR/eval/baseline.py" undo > /dev/null
 }
 
 rolled_out() {
@@ -378,7 +382,7 @@ agent_failed() {
 fixed_run() {
   local out="${*: -1}"
   dev_up "$out" || { echo "lab/dev.sh up failed" >> "$out"; return 1; }
-  run_child "$out" python3 "$REPO_DIR/eval/baseline.py" "${@:1:$#-1}"
+  run_child "$out" "$PYTHON" "$REPO_DIR/eval/baseline.py" "${@:1:$#-1}"
 }
 
 start_load_log() {
@@ -480,7 +484,7 @@ check() {
   # Going back to the weak app removes the hardened fields only if the app was applied with kubectl apply.
   need [ -n "$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get deployment frontend -o jsonpath='{.metadata.annotations.kubectl\.kubernetes\.io/last-applied-configuration}')" ]
   need kubectl --context "$CONTEXT" apply -k "$HARDENED" --dry-run=server
-  need python3 -c "import mcp, psycopg, yaml"
+  need "$PYTHON" -c "import kubernetes, mcp, psycopg, yaml"
   need "$PYTHON_SCORE" -c "import psycopg, yaml"
   need [ -f "$HARDENED_TRUTH" ]
   need [ -f "$BANK_TRUTH" ]

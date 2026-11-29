@@ -6,7 +6,7 @@
 #
 # The faults act on a Deployment of its own, nettest (curl, in the app's namespace), and on frontend's
 # replies; nothing else in the app is touched. Needs kubectl on the lab's cluster and the MCP server's
-# Python packages (as lab/dev.sh does).
+# Python packages, from .venv as lab/dev.sh uses them.
 #
 # Usage: lab/check-faults.sh [namespace]     (boutique by default; its frontend Service must answer on 80)
 set -uo pipefail
@@ -14,7 +14,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 NS="${1:-boutique}"
-PYTHON="${PYTHON:-python3}"
+# The lab's scripts run the code from this folder with the packages of .venv (made once:
+# python3 -m venv .venv && .venv/bin/pip install kubernetes mcp 'psycopg[binary]' pyyaml pgvector).
+PYTHON="${PYTHON:-$( [ -x "$REPO_DIR/.venv/bin/python" ] && echo "$REPO_DIR/.venv/bin/python" || echo python3 )}"
 DURATION_S=60   # Chaos Mesh stops a fault by itself after this and 30 s more, if the script dies first
 PASSED=0
 FAILED=0
@@ -108,28 +110,28 @@ echo "frontend through its Service, no fault: ${base}s"
 echo
 
 # 1. A delay limited by to, through the Service: the case that did nothing with direction to.
-f="$(create nettest network '{"action": "delay", "latency": "1000ms"}' frontend)" && {
+if f="$(create nettest network '{"action": "delay", "latency": "1000ms"}' frontend)"; then
   t="$(through_service)"; slower_than "$t" 1.0 && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no; after="$(through_service)"
   slower_than "$after" 1.0 && ok=no
   result "network delay, to frontend" "$ok" "${t}s with it, ${after}s after"
-}
+else result "network delay, to frontend" no "not created, see above"; fi
 # 2. A delay of every reply of a workload, no to.
-f="$(create frontend network '{"action": "delay", "latency": "1000ms"}')" && {
+if f="$(create frontend network '{"action": "delay", "latency": "1000ms"}')"; then
   t="$(through_service)"; slower_than "$t" 1.0 && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no; after="$(through_service)"
   slower_than "$after" 1.0 && ok=no
   result "network delay, every reply of frontend" "$ok" "${t}s with it, ${after}s after"
-}
+else result "network delay, every reply of frontend" no "not created, see above"; fi
 # 3. A partition: the request does not get through.
-f="$(create nettest network '{"action": "partition"}' frontend)" && {
+if f="$(create nettest network '{"action": "partition"}' frontend)"; then
   t="$(through_service)"; [ "$t" = fail ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no; after="$(through_service)"
   [ "$after" = fail ] && ok=no
   result "network partition, to frontend" "$ok" "$t with it, ${after}s after"
-}
+else result "network partition, to frontend" no "not created, see above"; fi
 # 4. Packet loss: retransmits make requests slow, or fail.
-f="$(create nettest network '{"action": "loss", "loss": 50}' frontend)" && {
+if f="$(create nettest network '{"action": "loss", "loss": 50}' frontend)"; then
   times=""; slow=0
   for _ in 1 2 3 4 5; do
     t="$(through_service)"; times="$times $t"
@@ -138,46 +140,46 @@ f="$(create nettest network '{"action": "loss", "loss": 50}' frontend)" && {
   [ "$slow" -ge 2 ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no
   result "network loss 50%, to frontend" "$ok" "$slow of 5 slow or failed:$times"
-}
+else result "network loss 50%, to frontend" no "not created, see above"; fi
 # 5. CPU stress: the container uses about a core.
-f="$(create nettest stress '{"cpu_workers": 1, "cpu_load": 100}')" && {
+if f="$(create nettest stress '{"cpu_workers": 1, "cpu_load": 100}')"; then
   c="$(cpu_cores)"; awk -v c="$c" 'BEGIN { exit !(c >= 0.5) }' && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no; sleep 3; after="$(cpu_cores)"
   result "stress, 1 CPU worker" "$ok" "$c cores with it, $after after"
-}
+else result "stress, 1 CPU worker" no "not created, see above"; fi
 # 6. Memory stress: the container holds about 128 MB more.
 mem() { in_nettest cat /sys/fs/cgroup/memory.current; }
 before="$(mem)"
-f="$(create nettest stress '{"memory_workers": 1, "memory_mb": 128}')" && {
+if f="$(create nettest stress '{"memory_workers": 1, "memory_mb": 128}')"; then
   sleep 5; during="$(mem)"
   grown=$(( (during - before) / 1048576 )); [ "$grown" -ge 100 ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no
   result "stress, 128 MB of memory" "$ok" "${grown} MB more with it"
-}
+else result "stress, 128 MB of memory" no "not created, see above"; fi
 # 7. Pod failure: the pod stops being ready and comes back after the fault is deleted.
-f="$(create nettest pod '{"action": "failure", "pods": "one"}')" && {
+if f="$(create nettest pod '{"action": "failure", "pods": "one"}')"; then
   for _ in $(seq 1 10); do [ "$(ready)" = false ] && break; sleep 2; done
   r="$(ready)"; [ "$r" = false ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no
   for _ in $(seq 1 30); do [ "$(ready)" = true ] && break; sleep 2; done
   [ "$(ready)" = true ] || ok=no
   result "pod failure" "$ok" "ready=$r with it, ready=$(ready) after"
-}
+else result "pod failure" no "not created, see above"; fi
 # 8. Container kill: the container restarts in place.
 r0="$(restarts)"
-f="$(create nettest pod '{"action": "container_kill", "pods": "one"}')" && {
+if f="$(create nettest pod '{"action": "container_kill", "pods": "one"}')"; then
   for _ in $(seq 1 10); do [ "$(restarts)" -gt "$r0" ] && break; sleep 2; done
   r1="$(restarts)"; [ "$r1" -gt "$r0" ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no
   result "container kill" "$ok" "restarts $r0 -> $r1"
-}
+else result "container kill" no "not created, see above"; fi
 # 9. A clock offset acts on the processes running at injection, which a new kubectl exec is not, so only
 # Chaos Mesh's status and the deletion are checked here.
-f="$(create nettest time '{"offset": "+1h"}')" && {
+if f="$(create nettest time '{"offset": "+1h"}')"; then
   i="$(injected "$f")"; [ "$i" = True ] && ok=ok || ok=no
   delete "$f"; gone "$f" || ok=no
   result "time +1h (status only)" "$ok" "AllInjected=$i"
-}
+else result "time +1h (status only)" no "not created, see above"; fi
 
 echo
 left="$(kubectl -n "$NS" get networkchaos,stresschaos,podchaos,timechaos -l chaos-agent.io/fault=true --no-headers 2>/dev/null | wc -l)"

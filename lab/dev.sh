@@ -14,14 +14,16 @@
 #                        that every earlier load left behind (import-*), which filled the disk before
 #
 # Settings: NAMESPACE (chaos-system), RELEASE (chaos-agent), ALLOWED_NAMESPACES (boutique),
-# PYTHON (python3). Logs go to $LOG_DIR (/tmp/chaos-agent-dev).
+# PYTHON (.venv/bin/python if there is one, else python3). Logs go to $LOG_DIR (/tmp/chaos-agent-dev).
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAMESPACE="${NAMESPACE:-chaos-system}"
 RELEASE="${RELEASE:-chaos-agent}"
 ALLOWED_NAMESPACES="${ALLOWED_NAMESPACES:-boutique}"
-PYTHON="${PYTHON:-python3}"
+# The lab's scripts run the code from this folder with the packages of .venv (made once:
+# python3 -m venv .venv && .venv/bin/pip install kubernetes mcp 'psycopg[binary]' pyyaml pgvector).
+PYTHON="${PYTHON:-$( [ -x "$REPO_DIR/.venv/bin/python" ] && echo "$REPO_DIR/.venv/bin/python" || echo python3 )}"
 CLUSTER="${CLUSTER:-chaos-lab}"
 LOG_DIR="${LOG_DIR:-/tmp/chaos-agent-dev}"
 
