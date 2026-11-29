@@ -289,7 +289,12 @@ def fault_spec(fault, params, selector, target_selector, duration_s, container=N
         raise ToolError("a partition needs to: the workload it is cut off from")
     if target_selector is not None:
         # Only the traffic of this workload to that one: the rest of the network is untouched.
-        spec |= {"direction": "to", "target": {"mode": "all", "selector": target_selector}}
+        # direction from, not to: Chaos Mesh filters by the pods' IPs, and a caller's packets to a Service
+        # carry its ClusterIP inside the caller's pod (kube-proxy translates it on the node), so with to
+        # nothing matched, while Chaos Mesh still reported the fault injected. from acts on the replies of
+        # the target's pods, which carry the caller's own pod IP: the caller sees the same slow or cut off
+        # dependency (tested on the lab: 2 s of delay gave 4 s through the Service with from, 0.01 s with to).
+        spec |= {"direction": "from", "target": {"mode": "all", "selector": target_selector}}
     return spec
 
 

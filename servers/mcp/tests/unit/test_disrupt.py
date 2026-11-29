@@ -124,7 +124,7 @@ def test_a_delay_to_one_workload():
                               SELECTOR, TARGET, 60)
     assert spec == {"mode": "all", "selector": SELECTOR, "duration": "90s", "action": "delay",
                     "delay": {"latency": "300ms", "jitter": "50ms"},
-                    "direction": "to", "target": {"mode": "all", "selector": TARGET}}
+                    "direction": "from", "target": {"mode": "all", "selector": TARGET}}
 
 
 def test_a_stress_of_cpu_and_memory_on_one_pod():
