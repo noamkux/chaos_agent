@@ -209,6 +209,7 @@ def experiments_of(rows):
                 noise = judge.add_noise(noise, noise_of(result))
             if verdict in COUNTED_VERDICTS:
                 found.append({"step": row["step"], "action": (row["input"] or {}).get("action") or {},
+                              "second": (row["input"] or {}).get("second_change"),
                               "verdict": verdict, "stored_verdict": result["verdict"], "result": result,
                               "broken": broken if verdict in ("broke", "withstood") else set()})
     return found
@@ -290,9 +291,19 @@ def score_run(run, rows, pending_undos, truth, known_before):
                 and impact(e, experiment) == "broke"]
 
     found_broke, found_cited, false_broke, false_cited, unknown, unverified_hits = set(), set(), set(), set(), [], set()
-    tested, trivial_steps = set(), []
+    tested, trivial_steps, combined = set(), [], []
     repeats = 0
     for experiment in experiments:
+        if experiment["second"]:
+            # Two changes together: the answer key holds single changes, and which of the two broke the
+            # journeys is not known, so it is not matched to an entry. It is listed apart, with the entries
+            # that say one of its changes breaks alone (explained), or none (to review).
+            parts = [experiment["action"], experiment["second"]]
+            combined.append({"step": experiment["step"], "actions": parts, "verdict": experiment["verdict"],
+                             "journeys": sorted(experiment["broken"]), "cited": experiment["step"] in cited,
+                             "explained_by": sorted({e["id"] for e in weaknesses + trivial for part in parts
+                                                     if action_matches(e["action"], part, zone_of)})})
+            continue
         if experiment["verdict"] in ("broke", "withstood"):
             tested.update(e["id"] for e in weaknesses if action_matches(e["action"], experiment["action"], zone_of))
         weak = showing(weaknesses, experiment)
@@ -330,6 +341,7 @@ def score_run(run, rows, pending_undos, truth, known_before):
         "false_cited": sorted(false_cited) if summary is not None else None,
         "false_broke": sorted(false_broke),
         "unknown": unknown,
+        "combined": combined,
         "unverified": sorted(unverified_hits),
         "experiments": len(experiments),
         "not_run": sum(1 for row in rows if row["name"] == "run_experiment"
@@ -355,6 +367,10 @@ def describe(action):
     """One short line for an experiment's action."""
     if action.get("type") == "node_failure":
         return f"node_failure {action.get('mode', 'drain')} of {action.get('zone') or action.get('node')}"
+    if action.get("type") == "fault":
+        params = ", ".join(f"{key}={value}" for key, value in sorted((action.get("params") or {}).items()))
+        return (f"fault {action.get('fault')} {action.get('name')}" + (f" ({params})" if params else "")
+                + (f" to {action['to']}" if action.get("to") else ""))
     patch = ", ".join(f"{p}={v}" for p, v in flatten(action.get("patch") or {}))
     return f"{action.get('type')} {action.get('name')}" + (f" ({patch})" if patch else "")
 
@@ -367,6 +383,9 @@ def render(scores):
     def recall(found, total):
         return "n/a" if found is None else f"{len(found)}/{total}"
 
+    def to_review(s):
+        return [c for c in s["combined"] if c["verdict"] == "broke" and not c["explained_by"]]
+
     rows = [
         ("Model", lambda s: s["model"]),
         ("Status", lambda s: s["status"]),
@@ -378,6 +397,8 @@ def render(scores):
         ("Recall so far, experiments that broke", lambda s: recall(s.get("so_far_broke"), s["weaknesses"])),
         ("Unknown findings (to review)", lambda s: str(len(s["unknown"]))),
         ("Trivial experiments (break by design)", lambda s: str(len(s["trivial"]))),
+        ("Combined experiments: broke with no known cause (to review) / all",
+         lambda s: f"{len(to_review(s))} / {len(s['combined'])}"),
         ("False positives, cited", lambda s: "n/a" if s["false_cited"] is None else str(len(s["false_cited"]))),
         ("False positives, broke", lambda s: str(len(s["false_broke"]))),
         ("Experiments", lambda s: str(s["experiments"])),
@@ -408,6 +429,15 @@ def render(scores):
         for u in s["unknown"]:
             lines.append(f"- Unknown, step {u['step']}{' (cited)' if u['cited'] else ''}: "
                          f"{describe(u['action'])}, broke {', '.join(u['journeys'])}")
+        for c in s["combined"]:
+            if c["verdict"] != "broke":
+                outcome = c["verdict"]
+            elif c["explained_by"]:
+                outcome = f"broke {', '.join(c['journeys'])}, explained by {', '.join(c['explained_by'])}"
+            else:
+                outcome = f"broke {', '.join(c['journeys'])}, to review"
+            lines.append(f"- Combined, step {c['step']}{' (cited)' if c['cited'] else ''}: "
+                         f"{' with '.join(describe(a) for a in c['actions'])}, {outcome}")
     return "\n".join(lines) + "\n"
 
 

@@ -198,3 +198,26 @@ def test_trivial_experiments_are_counted_apart_and_tested_counts_what_was_tried(
     assert s["trivial"] == [1]
     assert [u["step"] for u in s["unknown"]] == [2]
     assert s["tested"] == ["N6"] and s["found_broke"] == []
+
+
+def test_two_changes_together_are_listed_apart_never_matched_to_an_entry(truth):
+    kill_api = {"type": "delete_pod", "kind": "apps/Deployment", "name": "api"}
+    slow_queue = {"type": "fault", "kind": "apps/Deployment", "name": "queue", "fault": "network",
+                  "params": {"action": "delay", "latency": "300ms"}, "to": "db-proxy"}
+    rows = [experiment(1, slow_queue, "broke", cart=True), experiment(2, slow_queue, "broke", cart=True),
+            experiment(3, slow_queue, "withstood", cart=False),
+            llm(4, "## Confirmed weaknesses\n- queue slow with api restarting, step 2\n")]
+    rows[0]["input"]["second_change"] = kill_api
+    rows[1]["input"]["second_change"] = {**kill_api, "name": "queue"}
+    rows[2]["input"]["second_change"] = kill_api
+    s = score.score_run(run(), rows, 0, truth, known_before={"N1"})
+    assert s["found_broke"] == [] and s["tested"] == [] and s["unknown"] == [] and s["repeats"] == 0
+    assert [(c["step"], c["explained_by"], c["cited"]) for c in s["combined"]] == \
+           [(1, ["N1"], False), (2, [], True), (3, ["N1"], False)]
+    text = score.render([s])
+    assert "| Combined experiments: broke with no known cause (to review) / all | 1 / 3 |" in text
+    assert "- Combined, step 1: fault network queue (action=delay, latency=300ms) to db-proxy with " \
+           "delete_pod api, broke cart, explained by N1" in text
+    assert "- Combined, step 2 (cited): " in text and "delete_pod queue, broke cart, to review" in text
+    assert "- Combined, step 3: fault network queue (action=delay, latency=300ms) to db-proxy with " \
+           "delete_pod api, withstood\n" in text
