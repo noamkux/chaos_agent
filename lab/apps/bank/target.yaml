@@ -1,0 +1,47 @@
+# The application's profile: what it is and what normal looks like. The agent reads it.
+app: bank-of-anthos
+
+entrypoint:
+  service: frontend
+  port: 80
+
+# The frontend reports a failure in a page that loads: a failed login is a redirect to
+# /login?msg=Login Failed, a failed payment to /home?msg=Payment failed, a balance it could not read is
+# shown as $---, and a history it could not read as "Could Not Load Transactions". So every step says
+# what its success looks like (expect).
+journeys:
+  # userservice signs the login; the home page it lands on reads balancereader and contacts.
+  - name: balance
+    steps:
+      - method: POST
+        path: /login
+        form: {username: testuser, password: bankofanthos}
+        expect: {url_contains: /home, body_excludes: "$---"}
+  # The same home page, for transactionhistory.
+  - name: history
+    steps:
+      - method: POST
+        path: /login
+        form: {username: testuser, password: bankofanthos}
+        expect: {url_contains: /home, body_excludes: Could Not Load Transactions}
+  # A payment of $1 to a contact: ledgerwriter, which checks the balance and writes to ledger-db. Every
+  # payment needs a new uuid, or ledgerwriter refuses it as a duplicate.
+  - name: payment
+    writes: true
+    steps:
+      - method: POST
+        path: /login
+        form: {username: testuser, password: bankofanthos}
+        expect: {url_contains: /home}
+      - method: POST
+        path: /payment
+        form: {account_num: "1033623433", amount: "1", uuid: "{uuid}"}
+        expect: {url_contains: Payment successful}
+
+steady_state:
+  success_rate: 0.99
+  p95_ms: 1000
+
+measurement:
+  # Every login hashes a password (bcrypt) in userservice: one new user a second per journey is enough.
+  new_users_per_second: 1

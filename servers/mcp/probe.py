@@ -23,8 +23,9 @@ LONGEST_REQUEST_WAIT_S = int(os.environ.get("LONGEST_REQUEST_WAIT_S", "30"))
 MAX_NEW_USERS_PER_SECOND = int(os.environ.get("MAX_NEW_USERS_PER_SECOND", "10"))
 MAX_CONCURRENT_USERS_PER_JOURNEY = int(os.environ.get("MAX_CONCURRENT_USERS_PER_JOURNEY", "50"))
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
-# What a step may expect beyond a status under 400: a text in the final URL, after redirects, or in the body.
-EXPECT_KEYS = {"url_contains", "body_contains"}
+# What a step may expect beyond a status under 400: a text in the final URL, after redirects, or in the body,
+# or a text the body must not have.
+EXPECT_KEYS = {"url_contains", "body_contains", "body_excludes"}
 
 
 def service_url(namespace, service, port):
@@ -53,7 +54,7 @@ def check_journeys(journeys):
             expect = step.get("expect")
             if expect is not None and (not isinstance(expect, dict) or not expect or set(expect) - EXPECT_KEYS
                                        or not all(isinstance(v, str) and v for v in expect.values())):
-                raise ToolError(f"journey '{name}': expect takes url_contains and body_contains, each a text")
+                raise ToolError(f"journey '{name}': expect takes url_contains, body_contains and body_excludes, each a text")
 
 
 async def run_k6(config):

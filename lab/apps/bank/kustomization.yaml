@@ -1,0 +1,17 @@
+# Bank of Anthos in the lab: a second application for the agent, unlike Online Boutique (HTTP and REST
+# instead of gRPC, JWT logins, two PostgreSQL databases). Upstream as it is, without its load generator,
+# which would be traffic the journeys did not send. No planted weaknesses and no answer key: the point is
+# that the agent works on an application it was not built on, with nothing but target.yaml and roe.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bank
+resources:
+  - namespace.yaml
+  - upstream
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: loadgenerator

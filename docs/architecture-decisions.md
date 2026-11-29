@@ -853,7 +853,7 @@ This matches how chaos tools measure steady state: Litmus's continuous httpProbe
 - **k6 inside the probe pod** (option 1), copied from its official image pinned by digest.
 - **The open model:** k6's `constant-arrival-rate` executor, one scenario per journey, so a stuck journey cannot slow the measurement, and one journey's stuck users cannot take another journey's virtual users. Users k6 could not start are reported as `not_sent`.
 - **A new cookie jar per user,** so every iteration is a new session.
-- **Success by status code,** after following redirects; a step that fails ends the journey. A step may also `expect` a text in the final URL (`url_contains`, decoded) or in the body (`body_contains`), for applications that report a failure in a page that loads (added 2026-11-29: Bank of Anthos redirects a failed login to `/login?msg=Login Failed` with a 200); a step that misses it fails as `unexpected response`. Bodies are kept only for the steps that look in one.
+- **Success by status code,** after following redirects; a step that fails ends the journey. A step may also `expect` a text in the final URL (`url_contains`, decoded), in the body (`body_contains`), or not in it (`body_excludes`, an error marker), for applications that report a failure in a page that loads (added 2026-11-29: Bank of Anthos redirects a failed login to `/login?msg=Login Failed` with a 200); a step that misses it fails as `unexpected response`. Bodies are kept only for the steps that look in one. A form value written `{uuid}` is a new random id for every user, for applications that refuse a request id they have seen.
 - **The probe server only counts; it never judges.** Judging stays in the orchestrator (ADR-0023).
 
 ### Consequences

@@ -1,0 +1,17 @@
+# Bank of Anthos v0.6.11 (GoogleCloudPlatform/bank-of-anthos at db35fea), vendored unchanged:
+# kubernetes-manifests/ and extras/jwt/jwt-secret.yaml, the demo JWT key the services need.
+# Every change of the lab goes in ../kustomization.yaml, as in lab/apps/boutique.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - jwt-secret.yaml
+  - config.yaml
+  - accounts-db.yaml
+  - ledger-db.yaml
+  - userservice.yaml
+  - contacts.yaml
+  - balance-reader.yaml
+  - ledger-writer.yaml
+  - transaction-history.yaml
+  - frontend.yaml
+  - loadgenerator.yaml

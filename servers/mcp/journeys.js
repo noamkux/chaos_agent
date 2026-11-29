@@ -1,5 +1,7 @@
 // Runs every journey at a constant arrival rate, so a slow or stuck system cannot slow the
 // measurement down. The config comes from the JSON file in CONFIG_FILE, written by measure_journeys.
+// A form value written {uuid} is a new random id for every user, for applications that refuse a request
+// id they have seen (an idempotency key).
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
@@ -26,6 +28,14 @@ export const options = {
     }])),
 };
 
+// A random id in the form of a UUID (version 4), enough to be new for every user of a measurement.
+function randomId() {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = Math.floor(Math.random() * 16);
+        return (c === 'x' ? r : (r % 4) + 8).toString(16);
+    });
+}
+
 export function run() {
     const name = __ENV.JOURNEY;
     const started = Date.now();
@@ -37,10 +47,12 @@ export function run() {
         const expect = step.expect || {};
         const params = { jar, timeout: `${config.fail_request_after_s}s`, tags: { journey: name } };
         // Bodies are discarded to save memory; kept only for a step that looks for a text in one.
-        if (expect.body_contains) {
+        if (expect.body_contains || expect.body_excludes) {
             params.responseType = 'text';
         }
-        const res = http.request(step.method, config.base_url + step.path, step.form || null, params);
+        const form = step.form ? Object.fromEntries(Object.entries(step.form).map(
+            ([key, value]) => [key, value === '{uuid}' ? randomId() : value])) : null;
+        const res = http.request(step.method, config.base_url + step.path, form, params);
         if (res.status === 0) {
             error = res.error_code === 1050 ? 'timeout' : `network error ${res.error_code}`;
             break;
@@ -59,7 +71,8 @@ export function run() {
             // A malformed escape: compare with the URL as it came.
         }
         if ((expect.url_contains && !url.includes(expect.url_contains))
-            || (expect.body_contains && !String(res.body || '').includes(expect.body_contains))) {
+            || (expect.body_contains && !String(res.body || '').includes(expect.body_contains))
+            || (expect.body_excludes && String(res.body || '').includes(expect.body_excludes))) {
             error = 'unexpected response';
             break;
         }

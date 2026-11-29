@@ -134,7 +134,8 @@ def test_positive_int(value, expected):
 
 
 def test_a_step_may_expect_a_text_in_the_url_or_the_body(tmp_path):
-    step = {"method": "POST", "path": "/login", "expect": {"url_contains": "/home", "body_contains": "Balance"}}
+    step = {"method": "POST", "path": "/login",
+            "expect": {"url_contains": "/home", "body_contains": "Balance", "body_excludes": "$---"}}
     target = config.load_target(write(tmp_path, "target.yaml", {**fixture_target(),
                                                                  "journeys": [{"name": "login", "steps": [step]}]}))
-    assert target["journeys"][0]["steps"][0]["expect"] == {"url_contains": "/home", "body_contains": "Balance"}
+    assert target["journeys"][0]["steps"][0]["expect"]["body_excludes"] == "$---"
