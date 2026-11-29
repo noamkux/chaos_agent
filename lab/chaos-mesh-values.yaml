@@ -1,0 +1,22 @@
+# Chaos Mesh for the lab: the engine that runs the agent's faults (ADR-0015), installed by lab/up.sh
+# before the chart, the way a customer installs a prerequisite.
+chaosDaemon:
+  # kind nodes run containerd, and the daemon reaches the containers through its socket.
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+controllerManager:
+  # One replica: the lab has no use for leader election, and it saves memory.
+  replicaCount: 1
+  # Faults reach only namespaces annotated chaos-mesh.org/inject=enabled (lab/apps/*/namespace.yaml):
+  # a fence of Chaos Mesh's own, beside the chart's admission policy.
+  enableFilterNamespace: true
+  # On the control-plane, with the chaos agent: out of reach of the node and zone failures it runs.
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+dashboard:
+  # The agent creates and deletes faults through the API; nobody needs the UI.
+  create: false

@@ -8,6 +8,7 @@ CLUSTER_NAME="chaos-lab"
 ZONE_LABEL="topology.kubernetes.io/zone"
 PROMETHEUS_CHART_VERSION="30.0.0"
 GRAFANA_CHART_VERSION="12.5.0"
+CHAOS_MESH_CHART_VERSION="2.8.8"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 CHAOS_NAMESPACE="chaos-system"
@@ -89,6 +90,17 @@ for image in mcp orchestrator; do
     "$SCRIPT_DIR/dev.sh" load "$image"
   fi
 done
+
+# 4d. Chaos Mesh, the engine of the agent's faults: a prerequisite of the chart, installed the way a
+# customer would (lab/chaos-mesh-values.yaml). Its controller runs on the control-plane, its daemon on
+# every worker.
+helm repo add chaos-mesh https://charts.chaos-mesh.org --force-update >/dev/null
+helm repo update chaos-mesh >/dev/null
+helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh \
+  --namespace chaos-mesh --create-namespace \
+  --version "$CHAOS_MESH_CHART_VERSION" \
+  -f "$SCRIPT_DIR/chaos-mesh-values.yaml" \
+  --wait --timeout 10m
 
 # 5. chaos-agent chart (installed the same way a customer would, with lab-specific values)
 helm upgrade --install chaos-agent "$REPO_DIR/charts/chaos-agent" \

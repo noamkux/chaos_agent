@@ -20,6 +20,8 @@ mcp:
       enabled: true
       # The lab tests node and zone failures; the chaos agent runs on the control-plane, out of reach.
       nodeActions: whole_node
+      # Chaos Mesh faults: lab/up.sh installs Chaos Mesh before the chart.
+      faults: true
   nodeSelector:
     node-role.kubernetes.io/control-plane: ""
   tolerations:
