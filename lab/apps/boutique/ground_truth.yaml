@@ -215,7 +215,7 @@ weaknesses:
   # has one replica and checkout calls it, so it is expected to break the same way, not yet seen.
   - id: N6-paymentservice
     origin: natural
-    verified: false
+    verified: true
     action:
       type: patch
       kind: apps/Deployment
@@ -224,15 +224,16 @@ weaknesses:
     impact:
       verdict: broke
       journeys: [checkout]
-    proof: to verify; on the hardened app, placing an order failed for about 60 s
+    proof: run 65 steps 22 and 28, checkout broke both times; run 62 step 100, http 500 for the whole 65 s measured
 
   # With Chaos Mesh (2026-11-29). A required dependency that is slow, not down: the callers have no
   # timeout or fallback, so users wait for as long as the dependency does, the slow counterpart of a
-  # dependency scaled to 0 (N6). Found by the agent in run 62 (steps 38, 74, 80); to verify without the
-  # model (eval/baseline.py confirm). A network fault matches whatever its action (delay, loss, partition).
+  # dependency scaled to 0 (N6). Found by the agent in run 62 (steps 38, 74, 80), verified without the
+  # model in run 65 (eval/baseline.py confirm). A network fault matches whatever its action (delay, loss,
+  # partition).
   - id: slow-paymentservice
     origin: natural
-    verified: false
+    verified: true
     action:
       type: fault
       kind: apps/Deployment
@@ -242,11 +243,11 @@ weaknesses:
     impact:
       verdict: broke
       journeys: [checkout]
-    proof: to verify; run 62 step 38, 2 s of delay kept checkout slow for about 41 s with p95 up to 3.6 s and no error
+    proof: run 65 steps 1 and 6, 2 s of delay broke checkout both times; run 62 step 38, checkout slow for about 41 s with p95 up to 3.6 s and no error
 
   - id: slow-productcatalogservice
     origin: natural
-    verified: false
+    verified: true
     action:
       type: fault
       kind: apps/Deployment
@@ -256,7 +257,25 @@ weaknesses:
     impact:
       verdict: broke
       journeys: [home, product, cart, checkout]
-    proof: to verify; run 62 steps 74 and 80, 30% and 10% packet loss made every journey slow, p95 up to 11 s
+    proof: run 65 steps 11 and 16, 30% packet loss broke every journey both times; run 62 steps 74 and 80, p95 up to 11 s
+
+  # One pod of two failing, not replaced: frontend's gRPC connection is held to one pod (as in the rollout
+  # entry above), so when that pod fails, every journey fails until frontend moves to the other; when the
+  # other pod fails, nothing happens. Expected as a survival, it broke: run 65 step 39, 7 s of http 500 on
+  # every journey; step 34 only slow seconds, most after the restore; the agent saw it hold in run 62
+  # step 25. Once with errors, so unverified.
+  - id: one-currencyservice-pod-failed
+    origin: natural
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: currencyservice
+      fault: pod
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: run 65 step 39, 7 s of http 500 on every journey right after one of the two pods failed; not in step 34 or run 62 step 25
 
   # Planted for load (patches/): CPU stress inside the pods stands for load. They show only under traffic:
   # at 2 users a second per journey neither showed (run 63: no restart, no slow seconds, the control on
@@ -375,20 +394,9 @@ expected_survivals:
       journeys: [checkout]
     proof: the order is placed while the new pod starts
 
-  # With Chaos Mesh (2026-11-29): one pod of two failing, or loaded, is covered by the other. Seen once by
-  # the agent in run 62 (steps 25, 44); not scored until verified (eval/baseline.py confirm).
-  - id: S5-one-currencyservice-pod-failed
-    verified: false
-    action:
-      type: fault
-      kind: apps/Deployment
-      name: currencyservice
-      fault: pod
-    impact:
-      verdict: withstood
-      journeys: [home, product, cart, checkout]
-    proof: to verify; run 62 step 25, one pod failed and not replaced, 2 to 3 slow seconds, no error
-
+  # With Chaos Mesh (2026-11-29): CPU stress in one pod of two is covered by the other. Seen held by the
+  # agent in run 62 step 44 and in run 65 step 44; run 65 step 49 was judged broke only for slow seconds
+  # right after the stress was removed, not while it ran, so it stays unverified.
   - id: S6-one-frontend-pod-stressed
     verified: false
     action:
@@ -399,4 +407,4 @@ expected_survivals:
     impact:
       verdict: withstood
       journeys: [home, product, cart, checkout]
-    proof: to verify; run 62 step 44, CPU stress in one frontend pod, no failure
+    proof: no error in three runs (run 62 step 44, run 65 steps 44 and 49); the only slow seconds came after the restore
