@@ -131,6 +131,16 @@ def test_the_schema_offers_faults_only_when_on():
         return schema["input_schema"]["properties"]["action"]["properties"]["type"]["enum"], schema["description"]
     assert actions(False)[0] == ["patch", "delete_pod"] and "Chaos Mesh" not in actions(False)[1]
     assert actions(True)[0] == ["patch", "delete_pod", "fault"] and "Chaos Mesh" in actions(True)[1]
+    assert "second_change: a second change, of type patch or delete_pod," in actions(False)[1]
+    assert "of type patch, delete_pod or fault," in actions(True)[1]
+
+
+def test_a_fault_needs_its_tools_in_the_run_even_as_a_second_change():
+    tools = runner.EXPERIMENT_TOOLS
+    second = {"type": "fault", "fault": "stress"}
+    assert runner.missing_fault_tools([experiment()["action"]], tools) == []
+    assert runner.missing_fault_tools([experiment()["action"], second], tools) == sorted(runner.FAULT_TOOLS)
+    assert runner.missing_fault_tools([experiment()["action"], second], tools | runner.FAULT_TOOLS) == []
 
 
 class Calls:

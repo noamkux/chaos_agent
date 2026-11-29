@@ -55,7 +55,7 @@ FAULT_TEXT = (
     "certificates that expire); every fault takes pods: all or one).")
 
 SECOND_CHANGE_TEXT = (
-    " second_change: a second change, of type patch, delete_pod or fault, made right after the first and restored "
+    " second_change: a second change, of type {types}, made right after the first and restored "
     "with it, for failures that come together (a dependency slow while a pod of the caller restarts). Use "
     "it once a single change has held, to find out whether two together break what each one alone does not.")
 
@@ -66,6 +66,7 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
     when the fault tools are loaded."""
     actions = [a for a in ACTIONS if (a != "node_failure" or node_actions != "none") and (a != "fault" or faults)]
     modes = node_failure.MODES if node_actions == "whole_node" else ["drain"]
+    combinable = "patch, delete_pod or fault" if faults else "patch or delete_pod"
     return {
         "name": RUN_EXPERIMENT_NAME,
         "description": (
@@ -79,7 +80,7 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
             "Actions: patch (a strategic merge patch on any object in scope; it is snapshotted first and "
             "restored after restore_after_s), delete_pod (one running pod of a workload; its controller replaces "
             "it, nothing is restored)" + (NODE_FAILURE_TEXT if node_actions != "none" else ".") +
-            (FAULT_TEXT if faults else "") + SECOND_CHANGE_TEXT +
+            (FAULT_TEXT if faults else "") + SECOND_CHANGE_TEXT.format(types=combinable) +
             " The timeline has one character per second: . ok, s slow, x failed, "
             "_ no answer, | the action and the restore."
         ),
@@ -108,7 +109,7 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
                     },
                     "required": ["type"],
                 },
-                "second_change": {"type": "object", "description": "Optional: a second change (patch, delete_pod or fault), "
+                "second_change": {"type": "object", "description": f"Optional: a second change ({combinable}), "
                                                        "with the same fields as action, made right after it and restored with it."},
                 "journeys": {"type": "array", "items": {"type": "string", "enum": journey_names},
                              "description": "The journeys to measure, from the profile."},
@@ -185,6 +186,15 @@ def check_change(action, roe):
         if action.get("to") is not None and (action["fault"] != "network" or not isinstance(action["to"], str)):
             return "to is the name of a workload, for a network fault only"
     return None
+
+
+def missing_fault_tools(parts, server_tools):
+    """The fault tools an experiment's changes need and this run did not load, sorted: the RoE may allow
+    faults while the cluster does not (the chart values), and a fault in second_change is not in the
+    schema's enum to stop it."""
+    if not any(part.get("type") == "fault" for part in parts):
+        return []
+    return sorted(FAULT_TOOLS - set(server_tools))
 
 
 def without_warmup(measurement, warmup):
@@ -313,7 +323,12 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
             placement_steps.append(read["step"])
         return node_failure.merge(contents), placement_steps
 
-    # 0. For a node failure: which nodes, checked against where pods run right now. Nothing is counted yet.
+    # 0. Faults need their tools in this run. Nothing is touched or counted yet.
+    missing = missing_fault_tools(parts, server_tools)
+    if missing:
+        return finish({"error": f"fault tools not loaded in this run: {missing}"})
+
+    # For a node failure: which nodes, checked against where pods run right now. Nothing is counted yet.
     if action["type"] == "node_failure":
         missing = node_failure.NODE_TOOLS - server_tools
         if missing:
