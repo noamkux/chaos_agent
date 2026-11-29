@@ -8,10 +8,12 @@
 #                                  into score-<HHMM>.md in that folder, beside the night's own score.md
 #        lab/eval-night.sh run     the night, most important first, until DEADLINE (default 08:00),
 #                                  every run with Chaos Mesh faults:
-#          1. boutique: the random baseline with seeds 1 to 3 (eval/baseline.py random), then Sonnet 4
+#          1. boutique: the random baseline with seeds 1 to 3 (eval/baseline.py random), then Sonnet 3
 #             times (memory from empty, so each run remembers the ones before it)
-#          2. boutique-hardened, the control group: random with seeds 1 to 3, Sonnet 3 times (its own
+#          2. boutique-hardened, the control group: random with seeds 1 and 2, Sonnet 3 times (its own
 #             memory, from empty), then back to the weak app
+#        Boutique measures 60 s after every restore (target.yaml), so a run of 15 experiments takes
+#        about 7 minutes more than with 30 s, and the estimates below include it.
 #          3. bank (Bank of Anthos, its own namespace, running beside boutique): Sonnet twice (its own
 #             memory, from empty), random with seed 1
 #        The reduced baseline of the first night is not run again: eval/score.py judges stored runs again,
@@ -61,6 +63,7 @@ BANK_NAMESPACE="bank"
 BANK_TRUTH="$BANK/ground_truth.yaml"
 SONNET="claude-sonnet-5-5"
 SEEDS="1 2 3"
+HARDENED_SEEDS="1 2"
 # The observe server lab/dev.sh runs for the runs without a model reads both apps.
 export ALLOWED_NAMESPACES="$NAMESPACE,$BANK_NAMESPACE"
 DEADLINE="${DEADLINE:-08:00}"
@@ -91,7 +94,7 @@ FINAL_MEMORY=""           # the table put back into knowledge_chunks at the end
 AGENT_FAILURES=0
 NO_AGENTS_UNTIL=0         # model runs are skipped until then
 STEP_NO=0
-PLANNED=18
+PLANNED=16
 NIGHT_START=$SECONDS
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG_DIR/night.log"; }
@@ -420,7 +423,7 @@ score_night() {
   dev_up "$out"
   : > "$LOG_DIR/$SCORE_FILE"
   score_series "The weak app: random (seeds $SEEDS), then Sonnet with memory from empty" '^weak-(random|sonnet)-' "$WEAK_TRUTH" "$out"
-  score_series "The hardened app, the control group: random, then Sonnet" '^hardened-(random|sonnet)-' "$HARDENED_TRUTH" "$out"
+  score_series "The hardened app, the control group: random (seeds $HARDENED_SEEDS), then Sonnet" '^hardened-(random|sonnet)-' "$HARDENED_TRUTH" "$out"
   score_series "The bank: Sonnet, then random (no answer key yet: every broke is to review)" '^bank-' "$BANK_TRUTH" "$out"
   log "scores in $LOG_DIR/$SCORE_FILE"
 }
@@ -535,10 +538,10 @@ night() {
   start_series sonnet
   FINAL_MEMORY="$CURRENT_MEMORY"
   for seed in $SEEDS; do
-    do_step "weak-random-$seed" 28 "Weak app, no model: 15 changes drawn at random by seed $seed from the agent's toolbox" fixed_run random --seed "$seed"
+    do_step "weak-random-$seed" 35 "Weak app, no model: 15 changes drawn at random by seed $seed from the agent's toolbox" fixed_run random --seed "$seed"
   done
-  for i in 1 2 3 4; do
-    do_step "weak-sonnet-$i" 33 "Weak app, Sonnet run $i of 4, remembering the Sonnet runs before it" agent_run "$SONNET"
+  for i in 1 2 3; do
+    do_step "weak-sonnet-$i" 40 "Weak app, Sonnet run $i of 3, remembering the Sonnet runs before it" agent_run "$SONNET"
   done
   [ "$STOP" -eq 0 ] || return
   end_series "$LOG_DIR/memory-sonnet.log" || { STOP=1; return; }
@@ -546,11 +549,11 @@ night() {
   # 2. The control group, with its own memory. If it cannot come up, the night goes on with the bank.
   start_series hardened
   if do_step to-hardened 12 "Switch to boutique-hardened: 3 replicas, zone spread, PDBs, preStop" to_hardened; then
-    for seed in $SEEDS; do
-      do_step "hardened-random-$seed" 28 "Hardened app, no model: 15 changes drawn at random by seed $seed" fixed_run random --seed "$seed"
+    for seed in $HARDENED_SEEDS; do
+      do_step "hardened-random-$seed" 35 "Hardened app, no model: 15 changes drawn at random by seed $seed" fixed_run random --seed "$seed"
     done
     for i in 1 2 3; do
-      do_step "hardened-sonnet-$i" 33 "Hardened app, Sonnet run $i of 3, remembering the hardened runs before it" agent_run "$SONNET"
+      do_step "hardened-sonnet-$i" 40 "Hardened app, Sonnet run $i of 3, remembering the hardened runs before it" agent_run "$SONNET"
     done
   else
     log "the hardened app did not come up: going back to the weak app and on with the night"

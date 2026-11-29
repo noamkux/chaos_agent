@@ -55,7 +55,7 @@ measurement:
   steady_check_attempts: 4         # tries before an experiment is given up, not counted
   wait_between_steady_checks_s: 15
   measure_before_action_s: 5       # at least 3: the judge needs seconds before the action
-  measure_after_restore_s: 30      # longer than the application takes to recover
+  measure_after_restore_s: 60      # longer than the application takes to recover
 
 load:
   expected_peak_rps: 50
