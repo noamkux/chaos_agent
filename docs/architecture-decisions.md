@@ -66,7 +66,7 @@ A record is never deleted. When a decision changes, a new record supersedes it, 
 |---|---|---|
 | [0030](#adr-0030) | Node and zone failures: a drain mode and a lost mode, set by node_actions in the RoE | Accepted |
 | [0031](#adr-0031) | Pending undos are restored when the orchestrator starts | Accepted |
-| [0032](#adr-0032) | The eval compares the agent with a deterministic baseline, on a weak and a hardened application | Proposed |
+| [0032](#adr-0032) | The eval compares the agent with a deterministic baseline, on a weak and a hardened application | Accepted |
 | [0033](#adr-0033) | Retrieval over past experiments, so a run builds on the ones before it: hybrid search in pgvector, as a tool of the model | Accepted |
 | [0034](#adr-0034) | GitHub Actions runs the cheap checks on every change: lint, unit tests, the chart on kind, and the image | Accepted |
 | [0038](#adr-0038) | The model reads what Kubernetes did through inspect_workload, a read-only observe tool passed through as it is, with event messages redacted | Accepted |
@@ -600,8 +600,8 @@ Option 2. The prompt teaches the method; the facts come from discovery; the expe
 
 ## ADR-0015: A few generic disrupt tools instead of a tool per fault
 
-**Status:** Accepted, 2026-11-26
-**Related:** ADR-0014 (no catalog), ADR-0016 (denylist), ADR-0017 (snapshots), ADR-0030 (node failure)
+**Status:** Accepted, 2026-11-26 (Chaos Mesh faults and a second change added 2026-11-29)
+**Related:** ADR-0014 (no catalog), ADR-0016 (denylist), ADR-0017 (snapshots), ADR-0027 (the prompt), ADR-0030 (node failure)
 
 ### Context
 The agent must be able to "go wild" within the rules. The question: what do the disrupt tools look like?
@@ -622,13 +622,23 @@ Details that make the generic tools safe:
 - **In metadata, only labels and annotations** may change: renaming an object is not chaos.
 - **`delete_pod` by workload, not by pod name:** the model does not see pods; the server picks the first running pod of the workload's selector by name, so the same request hits the same pod and an experiment can be repeated.
 
+**Added 2026-11-29: Chaos Mesh faults and a second change.** The runs and the night's eval (ADR-0032) showed what a patch cannot test: a dependency that is slow rather than gone, load inside the pods without the rollout a resource patch makes, a process that crashes in place. These need an injection engine on every node (tc netem, cgroups, the clock of a process): privileged code that a control plane should not write itself. So the agent decides, and Chaos Mesh executes.
+- **`create_fault` and `delete_fault`:** the model does not write Chaos Mesh YAML. It names a fault (network, stress, pod or time) and a few parameters from a closed list per fault, with caps (a latency up to 5000 ms, up to 4 stress workers and 1024 MB, a clock offset up to 24 h, pods one or all), and the server builds the spec. The selector is built from the workload's `matchLabels` in its own namespace, never written by the model; a network fault with `to` reaches only the traffic to another workload of the same namespace.
+- **The undo before the fault:** the orchestrator chooses the fault's name (`chaos-fault-` and 12 hex digits) and writes its undo before creating it, as a snapshot is written before a patch (ADR-0017). Every fault carries the label `chaos-agent.io/fault`, `delete_fault` deletes nothing without it, and a fault already gone counts as done.
+- **A duration as a second undo:** every fault lasts `restore_after_s` and 30 s more, so Chaos Mesh stops it even if the orchestrator dies before its restore.
+- **`second_change`:** a second patch, pod deletion or fault, made right after the first and restored with it, in reverse order; if the second fails, the first is restored. A node failure cannot be combined. Failures in production come together, and two changes that each hold alone can break together.
+- **Turned on twice:** `faults: true` in the RoE for a run, and `mcp.levels.disrupt.faults` in the chart values for the cluster; with the second off, the server does not offer the fault tools at all.
+- **Chaos Mesh is a prerequisite, not part of the chart:** it installs cluster-wide CRDs, webhooks and a privileged daemon on every node, a customer may already run it, and uninstalling the agent must not remove every chaos object in the cluster. When it is missing, `create_fault` says so.
+
 ### Consequences
 - **Gains:** the agent's ideas are not limited by our tool list; one restore mechanism covers every patch.
-- **Trade-offs:** a generic patch is harder to reason about than a named fault, so its safety rests on the denylist and the admission policy. A change to a pod template restarts every pod of the workload, so the rollout is part of every such experiment (stated in the prompt, ADR-0027). `delete_pod` finds pods only through `matchLabels`.
+- **Trade-offs:** a generic patch is harder to reason about than a named fault, so its safety rests on the denylist and the admission policy. A change to a pod template restarts every pod of the workload, so the rollout is part of every such experiment (stated in the prompt, ADR-0027). `delete_pod` and faults find pods only through `matchLabels`. Faults need Chaos Mesh, so a cluster that forbids privileged pods (GKE Autopilot, EKS on Fargate) keeps only patches, pod deletions and node failures. A fault is one of the kinds and parameters the server knows: a new kind of fault needs code, unlike a new patch.
 
 ### In the code
-- `servers/mcp/disrupt.py`: `patch_resource` (415 fallback, `resourceVersion` precondition, metadata rule), `delete_pod`.
-- `orchestrator/experiments/runner.py`: `ACTIONS`, `check`, and the `patch` and `delete_pod` branches of `run_experiment`.
+- `servers/mcp/disrupt.py`: `patch_resource` (415 fallback, `resourceVersion` precondition, metadata rule), `delete_pod`; `FAULT_KINDS`, `PARAMS`, the caps, `fault_spec`, `pod_selector`, `create_fault`, `delete_fault`. `servers/mcp/server.py`: `FAULTS`.
+- `orchestrator/experiments/runner.py`: `ACTIONS`, `COMBINABLE`, `FAULTS`, `FAULT_TEXT`, `SECOND_CHANGE_TEXT`, `check`, `check_change`, `make_change`, and step 3 of `run_experiment`.
+- `charts/chaos-agent/values.yaml`: `mcp.levels.disrupt.faults`; `templates/mcp-rbac.yaml`: the `-faults` Role.
+- `lab/chaos-mesh-values.yaml` and step 4d of `lab/up.sh`: Chaos Mesh in the lab, with `enableFilterNamespace` and the annotation in `lab/apps/*/namespace.yaml`.
 
 
 ---
@@ -638,7 +648,7 @@ Details that make the generic tools safe:
 ## ADR-0016: A denylist, not an allowlist, enforced in the server and in the API server
 
 **Status:** Accepted, 2026-11-26
-**Related:** ADR-0015 (generic tools), ADR-0018 (deny groups), ADR-0030 (node failure)
+**Related:** ADR-0015 (generic tools and faults; the Chaos Mesh rules below added 2026-11-29), ADR-0018 (deny groups), ADR-0030 (node failure)
 
 ### Context
 The first version of `disrupt.py` had an allowlist of eight patchable kinds (Deployments, Services, ConfigMaps, HPAs, PDBs, NetworkPolicies...). That is a menu again, one level down: applications with CRDs (Argo Rollouts, Istio VirtualServices, KEDA ScaledObjects) hide their most interesting weaknesses exactly there. Two questions:
@@ -660,8 +670,8 @@ How other tools handle it: Litmus gives each experiment its own minimal ServiceA
 ### Decision
 - **Denied kinds:** Secrets, PersistentVolumeClaims, ServiceAccounts, Roles and RoleBindings. PVCs are data a snapshot cannot restore; the rest are credentials and permissions.
 - **Denied fields, at any depth of a patch:** `image`, `command`, `args`, `securityContext`, `serviceAccountName`, `serviceAccount`, `automountServiceAccountToken`, `hostNetwork`, `hostPID`, `hostIPC`, `volumes`. These do not break anything; they run other code or gain privileges, which is exploitation, not chaos. Resources, probes, env and everything else in a pod template stay open.
-- **RBAC:** `patch` and `update` on `*/*`, and `delete` on pods, only in the allowed namespaces. Reads through the built-in `view` ClusterRole, which excludes Secrets.
-- **Enforced twice:** `disrupt.py` refuses denied kinds and fields; the `mcp-disrupt-guard` ValidatingAdmissionPolicy denies the same, plus any CREATE or DELETE other than deleting pods and managing its own snapshot Secrets, for the disrupt ServiceAccount only, with `failurePolicy: Fail`. Tested: a replicas patch passes; image and hostNetwork changes are denied by the API server.
+- **RBAC:** `patch` and `update` on `*/*`, and `delete` on pods, only in the allowed namespaces. Reads through the built-in `view` ClusterRole, which excludes Secrets. With faults on (ADR-0015), `get`, `create` and `delete` on the four Chaos Mesh fault kinds, there too.
+- **Enforced twice:** `disrupt.py` refuses denied kinds and fields; the `mcp-disrupt-guard` ValidatingAdmissionPolicy denies the same, plus any CREATE or DELETE other than deleting pods, managing its own snapshot Secrets and, with faults on, creating and deleting its own faults, for the disrupt ServiceAccount only, with `failurePolicy: Fail`. No `chaos-mesh.org` object may be changed, since its selector chooses pods in any namespace and a Schedule or a Workflow creates faults of its own. A fault may be created only with the server's label, with `spec.selector.namespaces` (and that of `spec.target`) exactly its own namespace and no `pods` or `nodes` selector, and deleted only with the label. Tested: a replicas patch passes; image and hostNetwork changes are denied by the API server.
 
 ### Consequences
 - **Gains:** the agent can change any kind, CRDs included; a bug in our code, or a call that bypasses the orchestrator, still cannot touch Secrets or change an image.
@@ -1080,7 +1090,7 @@ Option 2.
 - **`not_run` and `inconclusive`** explained, with what each says about recovery.
 - **Citations by step,** and `run_experiment` now returns its own `step`.
 - **The summary:** confirmed weaknesses (with the steps that showed and reproduced them, which journeys, how they failed, for how long, and the recovery), unconfirmed, what held, and what to test next.
-- **Changed 2026-11-29, after the night's eval (ADR-0032):** no run on the weak app scaled a required dependency to 0, so five weaknesses were never tested: the prompt now asks for it once per component the journeys call, early, since an optional dependency down can stall its callers too. 2 to 7 experiments a run starved a service of CPU far below its request or pointed a probe at a missing path, which breaks any service: the prompt names both as teaching nothing. One run called the rollout stall specific to one service, while another found it in every gRPC service: before calling a weakness specific, the agent runs the same change on a similar component. With faults (ADR-0015): when to prefer a fault to a patch, start small and widen (one pod before all, a moderate value before a severe one), and combine two changes once single ones held.
+- **Changed 2026-11-29, after the night's eval (ADR-0032):** no run on the weak app scaled a required dependency to 0, so five weaknesses were never tested: the prompt now asks for it once per component the journeys call, early, since an optional dependency down can stall its callers too. 2 to 7 experiments a run starved a service of CPU far below its request or pointed a probe at a missing path, which breaks any service: the prompt names both as teaching nothing. One run called the rollout stall specific to one service, while another found it in every gRPC service: before calling a weakness specific, the agent runs the same change on a similar component. With faults (ADR-0015): when to prefer a fault to a patch, start small and widen (one pod before all, a moderate value before a severe one), and combine two changes once single ones held. Two changes that break together are a weakness of the combination only when each held alone, in this run or in an earlier one found with search_knowledge, cited beside it; otherwise the break may be one of them alone, and it is reported as unconfirmed.
 
 ### Consequences
 - **Gains:** in the run of 2026-11-27 there were no scale-to-zero experiments, two findings were reproduced (productcatalog, shipping), every experiment was cited by step, and the hidden cart-to-shipping coupling was reported with a clear note that the call path was inferred.
@@ -1298,6 +1308,8 @@ Compare with a baseline (option 2); found is what the summary cites (option 2); 
 
 **Found:** the agent's summary cites, under confirmed weaknesses or known from earlier runs, a step whose experiment matches an entry with verdict broke. The baseline has no summary, so the agent and the baseline are compared on broke experiments; the gap between the two measures, for the agent, is what broke and was not reported.
 
+**Two changes together** (`second_change`, ADR-0015, added 2026-11-29) are not matched to an entry: the answer key holds single changes, and which of the two broke the journeys is not known. They are listed apart, each with the entries that say one of its changes breaks alone (explained by), or with none (to review), and count in no measure of recall, false positives, unknown findings or repeats. The noise is still learned from their seconds before the action.
+
 **Measures, per run:**
 - **Quality:** recall, findings matching no entry (unknown, reviewed by hand), false positives on expected survivals.
 - **Efficiency:** experiments, model rounds, tokens and cost, duration, seconds broken.
@@ -1320,7 +1332,7 @@ Compare with a baseline (option 2); found is what the summary cites (option 2); 
 
 ### In the code
 - `lab/apps/boutique/ground_truth.yaml`: the answer key.
-- `eval/score.py`: `action_matches`, `impact`, `cited_steps`, `score_run`, `score_all` (what earlier runs broke, for the memory measure), `render`, `PRICES`; `WARNING_STEPS` (steps that are not calls).
+- `eval/score.py`: `action_matches`, `impact`, `cited_steps`, `score_run`, `score_all` (what earlier runs broke, for the memory measure), `render`, `PRICES`; `WARNING_STEPS` (steps that are not calls); `combined` in `score_run` and `render`.
 - `eval/tests/unit/test_score.py`, with its own ground truth in `fixtures/`; run in CI with the orchestrator's tests.
 - `eval/baseline.py`: the `baseline` plan (`baseline_plan`, from the observe server's workloads and zones) the `verify` plan (`verify_plan`, the patterns of earlier runs, each twice), and the `checks` plan (`checks_plan`: frontend with half its CPU limit twice, with a rollout of frontend alone as its control, and the pod of emailservice deleted three times while only home is measured, to tell a weakness from the lab's shared CPU), through `runner.run_experiment`.
 - `lab/apps/boutique-hardened/`: upstream without the planted weaknesses, 3 replicas of every stateless service, a zone topology spread (`matchLabelKeys`, so one patch fits every Deployment), a `preStop` sleep and a PDB each; `lab/apps/boutique/upstream/kustomization.yaml` lets it use the vendored manifests as a base.
@@ -1369,7 +1381,7 @@ What AI tools around chaos engineering do today: Harness derives an application 
 - **Search:** hybrid, in one query: `WHERE namespace = <the run's namespace>` (always, set by the orchestrator, never by the model) and optionally the workload, then `ORDER BY embedding <=> query LIMIT 5`.
 - **Retrieval:** a second tool of the model, `search_knowledge(query, workload)`, run by the orchestrator and recorded as a step like every other call. The prompt tells the model to search before planning an experiment on a workload.
 - **What is written,** at the end of every run, by the orchestrator:
-  - **One chunk per experiment, built by code from the stored JSON** (action, hypothesis, verdict, the numbers per journey), with `workload`, `action_type` and `verdict` as columns. The model cannot remember an experiment that did not happen, or remember it better than it went.
+  - **One chunk per experiment, built by code from the stored JSON** (action, hypothesis, verdict, the numbers per journey), with `workload`, `action_type` and `verdict` as columns. The model cannot remember an experiment that did not happen, or remember it better than it went. A fault is described with its parameters, a network fault with `to` also counts the workload it slowed, and an experiment with a second change is one chunk of both, `action_type` combined (added 2026-11-29).
   - **One chunk per section of the model's summary,** marked `kind = summary`: an interpretation, not a fact.
   - A `content_hash` per chunk, so indexing a run twice adds nothing.
 
