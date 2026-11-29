@@ -46,6 +46,9 @@
 # vmstat.log and docker-stats.log (the machine's load, to check a broke against a CPU spike), score.md,
 # and one log per step.
 set -uo pipefail
+# The lab machine's clock is UTC. DEADLINE, WATCH_UNTIL and every time in the logs are read in the time
+# zone of whoever watches the night, Israel unless TZ says otherwise, so 08:00 is 08:00 on their clock.
+export TZ="${TZ:-Asia/Jerusalem}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
@@ -465,6 +468,8 @@ check() {
   need [ "$(kubectl config current-context)" = "$CONTEXT" ]
   need [ "$(free_kb)" -ge "$MIN_FREE_KB" ]
   need [ -n "$(next_time "$DEADLINE")" ]
+  # Without the zone file, date falls back to UTC without a word, and the deadline moves by hours.
+  need [ -e "/usr/share/zoneinfo/$TZ" ]
   need kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get secret "$RELEASE-anthropic"
   # run-agent.sh sets the model through the CronJob's CHAOS_MODEL; without it every run would use one model.
   need [ "$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get cronjob "$RELEASE-orchestrator" -o json \
@@ -515,7 +520,7 @@ for d in yaml.safe_load_all(sys.stdin):
             r = (c.get("resources") or {}).get("requests") or {}
             cpu += n * q(r.get("cpu", 0), 1); mem += n * q(r.get("memory", 0), 2**20)
 print(f"the hardened app requests {cpu:.1f} CPU and {mem:.0f} MiB")'
-  echo "the night: until $DEADLINE ($(minutes_left) min from now), live view until $WATCH_UNTIL"
+  echo "the night: until $DEADLINE $TZ ($(minutes_left) min from now), live view until $WATCH_UNTIL"
   [ "$ok" -eq 1 ] && echo "ready for the night" || { echo "not ready"; return 1; }
 }
 
