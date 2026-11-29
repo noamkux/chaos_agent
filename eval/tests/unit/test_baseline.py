@@ -50,3 +50,14 @@ def test_the_load_plan_stresses_each_twice_with_a_control():
     assert names == ["currencyservice"] * 2 + ["productcatalogservice"] * 2 + ["shippingservice"] * 2
     assert all(e["action"]["fault"] == "stress" and e["restore_after_s"] for e in plan)
 
+
+def test_the_confirm_plan_runs_what_the_ground_truth_holds_twice_and_passes_the_runners_rules():
+    from experiments import runner
+    import config
+    from pathlib import Path
+    fixtures = Path(baseline.ROOT) / "orchestrator/tests/unit/fixtures"
+    roe, target = config.load_roe(fixtures / "roe.yaml"), config.load_target(fixtures / "target.yaml")
+    plan = baseline.confirm_plan("shop", [j["name"] for j in target["journeys"]])
+    assert len(plan) == 10 and all(plan[i] == plan[i + 1] for i in range(0, 10, 2))
+    assert all(runner.check(e, roe, target, 0) is None for e in plan)
+

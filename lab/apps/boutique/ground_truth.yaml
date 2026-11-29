@@ -226,6 +226,69 @@ weaknesses:
       journeys: [checkout]
     proof: to verify; on the hardened app, placing an order failed for about 60 s
 
+  # With Chaos Mesh (2026-11-29). A required dependency that is slow, not down: the callers have no
+  # timeout or fallback, so users wait for as long as the dependency does, the slow counterpart of a
+  # dependency scaled to 0 (N6). Found by the agent in run 62 (steps 38, 74, 80); to verify without the
+  # model (eval/baseline.py confirm). A network fault matches whatever its action (delay, loss, partition).
+  - id: slow-paymentservice
+    origin: natural
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: checkoutservice
+      fault: network
+      to: paymentservice
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: to verify; run 62 step 38, 2 s of delay kept checkout slow for about 41 s with p95 up to 3.6 s and no error
+
+  - id: slow-productcatalogservice
+    origin: natural
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: frontend
+      fault: network
+      to: productcatalogservice
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: to verify; run 62 steps 74 and 80, 30% and 10% packet loss made every journey slow, p95 up to 11 s
+
+  # Planted for load (patches/): CPU stress inside the pods stands for load. They show only under traffic:
+  # at 2 users a second per journey neither showed (run 63: no restart, no slow seconds, the control on
+  # shippingservice the same); at 10 (run 64) the liveness one did. The eval runs at 2, where the app is
+  # steady (at 10, 4 of 6 experiments were inconclusive or not run), so both stay unverified: an entry
+  # that cannot show at the eval's traffic is not counted against recall.
+  - id: W2-stress-currencyservice
+    origin: planted
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: currencyservice
+      fault: stress
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: at 10 users a second, run 64 step 8, every journey slow then failing with http 500 for about 55 s and both pods restarted twice by the liveness probe; not seen at 2 (run 63)
+
+  - id: W3-stress-productcatalogservice
+    origin: planted
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: productcatalogservice
+      fault: stress
+    impact:
+      verdict: broke
+      journeys: [home, product]
+    proof: not settled; at 10 users a second (run 64 step 21) about 30 slow seconds and no error, but the control on shippingservice was never judged; not seen at 2 (run 63)
+
   # Removed 2026-11-29: frontend with a tighter CPU limit (found once by Haiku in run 34). The checks run
   # (run 50) set it to half its limit twice: once broke with scattered timeouts, once withstood, and the
   # same rollout without the CPU change showed the same timeouts. It is the rollout of frontend, not the CPU.
@@ -311,3 +374,29 @@ expected_survivals:
       verdict: withstood
       journeys: [checkout]
     proof: the order is placed while the new pod starts
+
+  # With Chaos Mesh (2026-11-29): one pod of two failing, or loaded, is covered by the other. Seen once by
+  # the agent in run 62 (steps 25, 44); not scored until verified (eval/baseline.py confirm).
+  - id: S5-one-currencyservice-pod-failed
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: currencyservice
+      fault: pod
+    impact:
+      verdict: withstood
+      journeys: [home, product, cart, checkout]
+    proof: to verify; run 62 step 25, one pod failed and not replaced, 2 to 3 slow seconds, no error
+
+  - id: S6-one-frontend-pod-stressed
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: frontend
+      fault: stress
+    impact:
+      verdict: withstood
+      journeys: [home, product, cart, checkout]
+    proof: to verify; run 62 step 44, CPU stress in one frontend pod, no failure

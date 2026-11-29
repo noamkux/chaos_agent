@@ -151,6 +151,37 @@ weaknesses:
       journeys: [home, product, cart, checkout]
     proof: to verify by the night's runs; on the weak app it broke about half the time
 
+  # With Chaos Mesh (2026-11-29): a required dependency that is slow, not down. The code has no timeout or
+  # fallback on it, as on the weak app, and replicas do not help when every pod of it is slow. Unverified
+  # here: found on the weak app (run 62), to verify on this one before it is scored.
+  - id: slow-paymentservice
+    origin: natural
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: checkoutservice
+      fault: network
+      to: paymentservice
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: to verify on this app; on the weak app (run 62 step 38) 2 s of delay kept checkout slow for about 41 s
+
+  - id: slow-productcatalogservice
+    origin: natural
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: frontend
+      fault: network
+      to: productcatalogservice
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: to verify on this app; on the weak app (run 62 steps 74 and 80) packet loss made every journey slow
+
 trivial:
   - id: T1
     action:
@@ -292,3 +323,28 @@ expected_survivals:
       verdict: withstood
       journeys: [home, product, cart, checkout]
     proof: every stateless service spreads one pod per zone; losing zone-c leaves two of each (a zone where redis-cart runs is refused, it is protected)
+
+  # With Chaos Mesh (2026-11-29): one pod of three failing, or loaded, is covered by the other two.
+  - id: H-one-currencyservice-pod-failed
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: currencyservice
+      fault: pod
+    impact:
+      verdict: withstood
+      journeys: [home, product, cart, checkout]
+    proof: to verify; on the weak app, with two pods, one failed was covered (run 62 step 25)
+
+  - id: H-one-frontend-pod-stressed
+    verified: false
+    action:
+      type: fault
+      kind: apps/Deployment
+      name: frontend
+      fault: stress
+    impact:
+      verdict: withstood
+      journeys: [home, product, cart, checkout]
+    proof: to verify; on the weak app, CPU stress in one frontend pod did not fail a journey (run 62 step 44)

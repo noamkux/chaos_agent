@@ -1,6 +1,6 @@
 """Fixed experiments without the model, through the same runner and judge as the agent (ADR-0032).
 
-Six plans, and undo:
+Seven plans, and undo:
 - baseline: what a script would run, within the agent's budget: one pod deleted of every workload that is
   not protected, then a lost node failure of every zone. The workloads and zones come from the observe
   server, so the plan fits any application, not only the lab's.
@@ -19,6 +19,10 @@ Six plans, and undo:
   than 1 s, and productcatalogservice, called on every page; and shippingservice under the same stress
   as the control, since all three have the same CPU limit of 200m upstream. If the control breaks as
   productcatalogservice does, stress breaks any service at that limit, and it is a trivial change.
+- confirm: what the agent found with faults in run 62, each twice, to verify the ground truth's entries
+  for it without the model: checkout with paymentservice 2 s slower, frontend with 30% packet loss to
+  productcatalogservice, paymentservice scaled to 0, and the two survivals: one pod of currencyservice
+  failed, and CPU stress in one pod of frontend.
 - verify: the patterns that earlier runs found and the ground truth does not hold yet, each run twice so a
   result is reproduced before it becomes an entry: deleting the only pod of an optional dependency, a
   rollout, a starved optional dependency against the same dependency down, and one pod of two deleted.
@@ -39,6 +43,7 @@ it like any run. Usage, from the repository root, with lab/dev.sh up and its PG*
     python3 eval/baseline.py random --seed 1
     python3 eval/baseline.py faults
     python3 eval/baseline.py load
+    python3 eval/baseline.py confirm
 """
 import argparse
 import asyncio
@@ -207,6 +212,29 @@ def load_plan(namespace, journeys):
     return [e for e in plan for _ in range(2)]
 
 
+def confirm_plan(namespace, journeys):
+    """What the agent found with faults in run 62, each twice, as the ground truth's entries describe it."""
+    def fault(name, kind, params, hypothesis, to=None):
+        action = {"type": "fault", "namespace": namespace, "kind": "apps/Deployment", "name": name,
+                  "fault": kind, "params": params, **({"to": to} if to else {})}
+        return {"hypothesis": hypothesis, "action": action, "journeys": journeys, "restore_after_s": RESTORE_AFTER_S}
+    plan = [
+        fault("checkoutservice", "network", {"action": "delay", "latency": "2000ms"},
+              "paymentservice 2 s slower for checkout: checkout has no timeout on it, so it is slow the whole time.",
+              to="paymentservice"),
+        fault("frontend", "network", {"action": "loss", "loss": 30},
+              "30% packet loss between frontend and productcatalogservice: every journey is slow.",
+              to="productcatalogservice"),
+        patch(namespace, "paymentservice", {"spec": {"replicas": 0}}, journeys,
+              "paymentservice down: checkout fails, the other journeys hold."),
+        fault("currencyservice", "pod", {"action": "failure", "pods": "one"},
+              "One of the two currencyservice pods stops answering: the other covers it."),
+        fault("frontend", "stress", {"cpu_workers": 2, "cpu_load": 100, "pods": "one"},
+              "CPU stress in one of the two frontend pods: the other covers it."),
+    ]
+    return [e for e in plan for _ in range(2)]
+
+
 def random_space(namespace, workloads, zones, journeys, faults):
     """Every change of the random plan, in a fixed order, so a seed always draws the same experiments."""
     space = []
@@ -241,8 +269,9 @@ def report(result):
 
 async def main(argv=None):
     parser = argparse.ArgumentParser(description="Fixed experiments without the model (ADR-0032).")
-    parser.add_argument("plan", choices=["baseline", "random", "faults", "load", "verify", "checks", "undo"])
+    parser.add_argument("plan", choices=["baseline", "random", "faults", "load", "confirm", "verify", "checks", "undo"])
     parser.add_argument("--seed", type=int, default=1, help="for the random plan: which experiments it draws")
+    parser.add_argument("--limit", type=int, help="run only the first LIMIT experiments of the plan (a smoke test)")
     parser.add_argument("--app-dir", type=Path, default=APP_DIR)
     parser.add_argument("--all-journeys", action="store_true",
                         help="measure every journey of target.yaml in every experiment, as the agent does")
@@ -271,10 +300,10 @@ async def main(argv=None):
                     plan = [e for e in plan if e["action"]["name"] == args.only]
                 if args.all_journeys:
                     plan = [{**e, "journeys": [j["name"] for j in target["journeys"]]} for e in plan]
-            elif args.plan in ("faults", "load"):
+            elif args.plan in ("faults", "load", "confirm"):
                 if not (roe["faults"] and runner.FAULT_TOOLS <= tools):
                     raise RuntimeError("faults are off (RoE or chart values): nothing to check")
-                make = faults_plan if args.plan == "faults" else load_plan
+                make = {"faults": faults_plan, "load": load_plan, "confirm": confirm_plan}[args.plan]
                 plan = make(scope[0], [j["name"] for j in target["journeys"]])
             elif args.plan == "random":
                 faults = roe["faults"] and runner.FAULT_TOOLS <= tools
@@ -285,6 +314,8 @@ async def main(argv=None):
                 plan = random_plan(space, args.seed, roe["max_experiments"])
             else:
                 plan = await baseline_plan(conn, run_id, tools, roe, target)
+            if args.limit:
+                plan = plan[:args.limit]
             state = {"experiments": 0}
             for number, experiment in enumerate(plan, 1):
                 print(f"\n{number}/{len(plan)} {json.dumps(experiment['action'])}")

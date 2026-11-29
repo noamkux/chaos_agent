@@ -221,3 +221,10 @@ def test_two_changes_together_are_listed_apart_never_matched_to_an_entry(truth):
     assert "- Combined, step 2 (cited): " in text and "delete_pod queue, broke cart, to review" in text
     assert "- Combined, step 3: fault network queue (action=delay, latency=300ms) to db-proxy with " \
            "delete_pod api, withstood\n" in text
+
+
+def test_an_expected_survival_not_verified_is_not_a_false_positive(truth):
+    rows = [experiment(1, {"type": "delete_pod", "kind": "apps/Deployment", "name": "ads"}, "broke", home=True)]
+    s = score.score_run(run(), rows, 0, truth, set())
+    assert s["false_broke"] == [] and [u["step"] for u in s["unknown"]] == [1]
+

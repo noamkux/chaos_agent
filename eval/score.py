@@ -281,7 +281,7 @@ def score_run(run, rows, pending_undos, truth, known_before):
     experiments = experiments_of(rows)
     weaknesses = [e for e in truth["weaknesses"] if e.get("verified", True)]
     unverified = [e for e in truth["weaknesses"] if not e.get("verified", True)]
-    survivals = truth.get("expected_survivals") or []
+    survivals = [e for e in truth.get("expected_survivals") or [] if e.get("verified", True)]
     trivial = truth.get("trivial") or []
     summary = summary_of(rows)
     cited = cited_steps(summary, run["id"]) if summary is not None else set()

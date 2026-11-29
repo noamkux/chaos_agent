@@ -36,3 +36,7 @@ expected_survivals:
   - id: S1
     action: {type: patch, kind: apps/Deployment, name: ads, sets: {spec.replicas: 0}}
     impact: {verdict: withstood, journeys: [home]}
+  - id: S9
+    verified: false
+    action: {type: delete_pod, kind: apps/Deployment, name: ads}
+    impact: {verdict: withstood, journeys: [home]}
