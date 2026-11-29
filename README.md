@@ -68,6 +68,7 @@ Every experiment is stored as a chunk built by code from its data, so the model 
 
 - **kind** with one control-plane and three workers, each in its own zone, so node and zone failures can be tested on a laptop. Prometheus and Grafana run on the control-plane, outside the blast radius.
 - **Online Boutique** (11 services, gRPC), vendored unchanged, with every change as a Kustomize patch: frontend pinned to one zone, an aggressive liveness probe, a tight CPU limit and a Secret in env. Real weaknesses of upstream (single replicas, a slow failure of about 20 seconds when a dependency disappears) were audited first.
+- **On EC2** (`infra/lab-ec2`, ADR-0041): the same lab on one m6a.2xlarge, brought up with Terraform, SSH only from allowed addresses (`allow-my-ip.sh`). `lab/remote.sh` syncs it with git, opens a shell or Grafana, runs the night in tmux, copies its logs, and stops or starts it.
 - **Chaos Mesh** 2.8.8, its controller on the control-plane, injecting only in the namespaces annotated for it (`lab/chaos-mesh-values.yaml`).
 - **`boutique-hardened`:** the same app with 3 replicas, zone spread, PDBs, preStop hooks and no planted weaknesses: the eval's control group.
 - **`ground_truth.yaml`:** the answer key the agent never sees, used only by the eval.
