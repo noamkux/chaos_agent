@@ -1,6 +1,6 @@
 """Fixed experiments without the model, through the same runner and judge as the agent (ADR-0032).
 
-Four plans, and undo:
+Five plans, and undo:
 - baseline: what a script would run, within the agent's budget: one pod deleted of every workload that is
   not protected, then a lost node failure of every zone. The workloads and zones come from the observe
   server, so the plan fits any application, not only the lab's.
@@ -10,6 +10,10 @@ Four plans, and undo:
   scaled to 0, and with faults allowed, network delay of 300 ms and of 1 s, 30% packet loss, CPU and
   memory stress, one pod failed, one container killed and the clock an hour ahead; and every zone lost.
   The run's model is random-<seed>, so a series of seeds is scored as a range.
+- faults: every kind of fault once, through the runner and the disrupt server, each where the lab's
+  journeys must feel it, so a fault that is created but does nothing shows as withstood: a delay and a
+  partition limited by to, a delay of every reply, packet loss, CPU and memory stress, a failed pod, a
+  killed container and a clock moved. Run before trusting what faults find.
 - verify: the patterns that earlier runs found and the ground truth does not hold yet, each run twice so a
   result is reproduced before it becomes an entry: deleting the only pod of an optional dependency, a
   rollout, a starved optional dependency against the same dependency down, and one pod of two deleted.
@@ -28,6 +32,7 @@ it like any run. Usage, from the repository root, with lab/dev.sh up and its PG*
     python3 eval/baseline.py checks
     python3 eval/baseline.py baseline
     python3 eval/baseline.py random --seed 1
+    python3 eval/baseline.py faults
 """
 import argparse
 import asyncio
@@ -149,6 +154,36 @@ RANDOM_FAULTS = [
 ]
 
 
+def faults_plan(namespace, journeys):
+    """Every kind of fault once, on the lab's Online Boutique, each with the effect it must have."""
+    def fault(name, kind, params, hypothesis, to=None):
+        action = {"type": "fault", "namespace": namespace, "kind": "apps/Deployment", "name": name,
+                  "fault": kind, "params": params, **({"to": to} if to else {})}
+        return {"hypothesis": hypothesis, "action": action, "journeys": journeys, "restore_after_s": RESTORE_AFTER_S}
+    return [
+        fault("frontend", "network", {"action": "delay", "latency": "1000ms"},
+              "Every product read takes 1 s more for frontend only: home and product are slow (a delay limited by to, "
+              "through a Service).", to="productcatalogservice"),
+        fault("productcatalogservice", "network", {"action": "delay", "latency": "1000ms"},
+              "Every reply of productcatalogservice takes 1 s more: home and product are slow (a delay with no to)."),
+        fault("checkoutservice", "network", {"action": "partition"},
+              "checkoutservice cut off from paymentservice: checkout fails, the other journeys hold.", to="paymentservice"),
+        fault("frontend", "network", {"action": "loss", "loss": 50},
+              "Half the packets between frontend and currencyservice lost: every page is slow from retransmits.",
+              to="currencyservice"),
+        fault("productcatalogservice", "stress", {"cpu_workers": 2, "cpu_load": 100},
+              "Two CPU workers inside productcatalogservice, whose limit is low: product reads slow down."),
+        fault("cartservice", "stress", {"memory_workers": 1, "memory_mb": 256},
+              "256 MB inside cartservice, above its memory limit: the container is OOM killed and cart fails."),
+        fault("checkoutservice", "pod", {"action": "failure", "pods": "one"},
+              "The only pod of checkoutservice stops answering and is not replaced: checkout fails."),
+        fault("checkoutservice", "pod", {"action": "container_kill", "pods": "one"},
+              "The checkoutservice container is killed and restarts in place: checkout fails for a few seconds."),
+        fault("frontend", "time", {"offset": "+1h"},
+              "frontend's clock an hour ahead: nothing it serves depends on the time, so the journeys hold."),
+    ]
+
+
 def random_space(namespace, workloads, zones, journeys, faults):
     """Every change of the random plan, in a fixed order, so a seed always draws the same experiments."""
     space = []
@@ -183,7 +218,7 @@ def report(result):
 
 async def main(argv=None):
     parser = argparse.ArgumentParser(description="Fixed experiments without the model (ADR-0032).")
-    parser.add_argument("plan", choices=["baseline", "random", "verify", "checks", "undo"])
+    parser.add_argument("plan", choices=["baseline", "random", "faults", "verify", "checks", "undo"])
     parser.add_argument("--seed", type=int, default=1, help="for the random plan: which experiments it draws")
     parser.add_argument("--app-dir", type=Path, default=APP_DIR)
     parser.add_argument("--all-journeys", action="store_true",
@@ -213,6 +248,10 @@ async def main(argv=None):
                     plan = [e for e in plan if e["action"]["name"] == args.only]
                 if args.all_journeys:
                     plan = [{**e, "journeys": [j["name"] for j in target["journeys"]]} for e in plan]
+            elif args.plan == "faults":
+                if not (roe["faults"] and runner.FAULT_TOOLS <= tools):
+                    raise RuntimeError("faults are off (RoE or chart values): nothing to check")
+                plan = faults_plan(scope[0], [j["name"] for j in target["journeys"]])
             elif args.plan == "random":
                 faults = roe["faults"] and runner.FAULT_TOOLS <= tools
                 if not faults:

@@ -29,3 +29,17 @@ def test_a_seed_always_draws_the_same_experiments_without_repeats():
     assert first != baseline.random_plan(space, 2, 15)
     assert len(first) == 15 and len({repr(e) for e in first}) == 15
     assert len(baseline.random_plan(space, 1, 100)) == len(space)
+
+
+def test_the_faults_plan_tries_every_kind_and_passes_the_runners_rules():
+    from experiments import runner
+    import config
+    from pathlib import Path
+    # The orchestrator's own fixtures, never the lab's files.
+    fixtures = Path(baseline.ROOT) / "orchestrator/tests/unit/fixtures"
+    roe, target = config.load_roe(fixtures / "roe.yaml"), config.load_target(fixtures / "target.yaml")
+    plan = baseline.faults_plan("shop", [j["name"] for j in target["journeys"]])
+    assert {e["action"]["fault"] for e in plan} == set(runner.FAULTS)
+    assert any(e["action"].get("to") for e in plan) and any(not e["action"].get("to") for e in plan)
+    assert all(runner.check(e, roe, target, 0) is None for e in plan)
+
