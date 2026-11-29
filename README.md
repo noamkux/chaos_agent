@@ -62,7 +62,7 @@ Every experiment is stored as a chunk built by code from its data, so the model 
 - The orchestrator as a CronJob that stays suspended: one run is one Job, with no Kubernetes access of its own.
 - Postgres with pgvector: runs, every step (the audit log and the checkpoint), the undo log, the measurements and the memory.
 - Not installed by the chart: Chaos Mesh, a prerequisite only for faults (`mcp.levels.disrupt.faults`, off by default).
-- Optionally, a Grafana dashboard and a Postgres datasource for the customer's Grafana sidecars: what the agent says and does, what users saw per second, every verdict, the model's tokens and cost, and every earlier run.
+- Optionally, a Grafana dashboard and a Postgres datasource for the customer's Grafana sidecars: the current experiment and what is changed in the cluster now, what the agent says and does, every second of every journey as the judge sees it, every verdict, the run's summary finding by finding and compared across runs, what memory holds, coverage by workload and kind of change, the model's tokens and cost, and every earlier run.
 
 ## The lab (`lab/`)
 

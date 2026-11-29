@@ -1669,7 +1669,7 @@ Option 3, option 2 and option 2.
 
 ## ADR-0040: A live Grafana dashboard read straight from Postgres, shipped by the chart for the customer's Grafana sidecar
 
-**Status:** Accepted, 2026-11-28
+**Status:** Accepted, 2026-11-28 (rebuilt around the current experiment and the summary 2026-11-29)
 **Related:** ADR-0005 (Helm chart), ADR-0006 (Postgres), ADR-0023 (the judge), ADR-0033 (memory), ADR-0039 (the orchestrator in the chart)
 
 ### Context
@@ -1687,6 +1687,12 @@ A run takes 20 to 30 minutes and the only way to follow it was `lab/watch-run.sh
 ### Decision
 Postgres as the datasource; the chart ships both objects, off by default (`grafana.dashboard.enabled`, `grafana.datasource.enabled`).
 - **The dashboard** (`files/grafana/chaos-agent.json`) has a run variable, newest first, and rows for: the run (status, experiments by verdict, cost, cache hit share, denied calls, pending undos); now (the last step and the current experiment with its hypothesis); what the agent says and does (every text block and tool call of every model response, and every tool call of the orchestrator); what users saw (per second and journey: p95, failed and successful users, errors by type, with every experiment as an annotation and a panel that explains how to read them); experiments and verdicts (one row per journey with the timeline, bad seconds, the longest run of them and the noise rate the judge expected); the model (tokens per call split into new input, cache reads and cache writes, cost so far, memory searches and what they found); and across runs (every run with its numbers, a click opens it on its own time range, verdicts and cost per run).
+- **Rebuilt 2026-11-29,** after the first runs with faults: text did not fit, the current experiment was one cramped row, Status and Model showed no data (a stat panel shows text only with `fields: /.*/`), and counts of users per second were hard to read. Everything is still read from the same rows:
+  - **Now:** the current experiment field by field, with where it is (steady check, the change in place and when it is restored, the recovery, judged), the change in words, the hypothesis, the timelines and the experiments left; what is changed in the cluster right now (every pending undo, of any run); the calls refused or failed, and why.
+  - **The agent's conclusions:** the run's summary split by code into its findings, by the section they are under, with the steps of this run they cite, and counted; across runs, every run's summary side by side and its findings per run. The split follows the headings and the numbered or dashed findings the prompt asks for (ADR-0027), so a summary written another way shows as one block.
+  - **What users saw:** every second of every journey as the judge sees it (ok, slow, failed) against the run's own steady state from its `target.yaml`, not a threshold in the dashboard; p95 on a log scale and the share of users who succeeded, each with the steady state as a line; each experiment a region from the change to the restore, coloured by verdict.
+  - **Memory and coverage:** what the memory holds per workload, the earlier runs a run drew on, and every experiment by its target and kind of change (broke/tested), for this run or every run on the namespace.
+  - Every table shows a change in words (a fault with its parameters and `to`, a patch, a pod deleted, a node failure, and a second change), the cost includes every model of `eval/score.py`, and every query was run against Postgres 16 with two real summaries before it shipped.
 - **The datasource is a Secret,** since it holds the Postgres password, read with `lookup` from the chart's Postgres Secret: a new release gets it on its second `helm upgrade`.
 - **The lab** installs Grafana from the Grafana community chart with both sidecars watching `chaos-system`, on the control-plane like Prometheus.
 
