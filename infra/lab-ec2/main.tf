@@ -2,26 +2,6 @@
 # terraform apply brings it up, terraform destroy removes all of it. The state holds the private key:
 # it stays on this machine (gitignored), never in the repository.
 
-# SSH only from the address this is applied from.
-data "http" "my_ip" {
-  url = "https://checkip.amazonaws.com"
-}
-
-data "aws_vpc" "default" {
-  default = true
-}
-
-data "aws_subnets" "default" {
-  filter {
-    name   = "vpc-id"
-    values = [data.aws_vpc.default.id]
-  }
-  filter {
-    name   = "default-for-az"
-    values = ["true"]
-  }
-}
-
 # Ubuntu 24.04 from Canonical, the newest image.
 data "aws_ami" "ubuntu" {
   most_recent = true
@@ -49,16 +29,11 @@ resource "local_sensitive_file" "private_key" {
 
 resource "aws_security_group" "lab" {
   name        = "chaos-lab"
-  description = "SSH to the chaos lab from one address"
-  vpc_id      = data.aws_vpc.default.id
+  description = "The chaos lab; SSH rules are added by allow-my-ip.sh"
+  vpc_id      = aws_vpc.lab.id
 
-  ingress {
-    description = "SSH"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = ["${chomp(data.http.my_ip.response_body)}/32"]
-  }
+  # No ingress here: allow-my-ip.sh owns the SSH rules, because the address changes between home
+  # and college. A rule written here would be put back, and the script's removed, on every apply.
 
   egress {
     description = "Images, packages, the Anthropic API"
@@ -70,12 +45,13 @@ resource "aws_security_group" "lab" {
 }
 
 resource "aws_instance" "lab" {
-  ami                    = data.aws_ami.ubuntu.id
-  instance_type          = var.instance_type
-  subnet_id              = data.aws_subnets.default.ids[0]
-  key_name               = aws_key_pair.lab.key_name
-  vpc_security_group_ids = [aws_security_group.lab.id]
-  user_data              = file("${path.module}/user-data.sh")
+  ami                         = data.aws_ami.ubuntu.id
+  instance_type               = var.instance_type
+  subnet_id                   = aws_subnet.lab.id
+  associate_public_ip_address = true
+  key_name                    = aws_key_pair.lab.key_name
+  vpc_security_group_ids      = [aws_security_group.lab.id]
+  user_data                   = file("${path.module}/user-data.sh")
 
   root_block_device {
     volume_size = var.disk_gb
