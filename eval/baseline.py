@@ -1,9 +1,15 @@
 """Fixed experiments without the model, through the same runner and judge as the agent (ADR-0032).
 
-Three plans, and undo:
+Four plans, and undo:
 - baseline: what a script would run, within the agent's budget: one pod deleted of every workload that is
   not protected, then a lost node failure of every zone. The workloads and zones come from the observe
   server, so the plan fits any application, not only the lab's.
+- random: the agent's toolbox and budget without its judgment: max_experiments changes drawn without
+  repeats, by --seed, from every change a script can make without guessing how the application is
+  built (no fault limited by to, no second change): to every workload not protected, one pod deleted,
+  scaled to 0, and with faults allowed, network delay of 300 ms and of 1 s, 30% packet loss, CPU and
+  memory stress, one pod failed, one container killed and the clock an hour ahead; and every zone lost.
+  The run's model is random-<seed>, so a series of seeds is scored as a range.
 - verify: the patterns that earlier runs found and the ground truth does not hold yet, each run twice so a
   result is reproduced before it becomes an entry: deleting the only pod of an optional dependency, a
   rollout, a starved optional dependency against the same dependency down, and one pod of two deleted.
@@ -21,10 +27,12 @@ it like any run. Usage, from the repository root, with lab/dev.sh up and its PG*
     python3 eval/baseline.py verify --all-journeys --only productcatalogservice
     python3 eval/baseline.py checks
     python3 eval/baseline.py baseline
+    python3 eval/baseline.py random --seed 1
 """
 import argparse
 import asyncio
 import json
+import random
 import sys
 import time
 from pathlib import Path
@@ -92,10 +100,10 @@ def checks_plan(namespace):
     ] + [delete_pod(namespace, "emailservice", ["home"]) for _ in range(3)]
 
 
-async def baseline_plan(conn, run_id, tools, roe, target):
-    """One pod deleted of every workload not protected, then every zone lost."""
+async def application_facts(conn, run_id, tools, roe):
+    """The workloads not protected, sorted by name, and the zones of the worker nodes, from the observe
+    server, as any script could read them."""
     namespace = roe["scope"]["namespaces"][0]
-    journeys = [j["name"] for j in target["journeys"]]
 
     async def read(tool):
         out = json.loads(await mcp_client.call_tool(conn, run_id, tools, roe["scope"]["namespaces"], tool,
@@ -106,13 +114,61 @@ async def baseline_plan(conn, run_id, tools, roe, target):
 
     workloads = (await read("observe__get_workloads"))["result"]
     placement = await read("observe__get_placement")
-    plan = [delete_pod(namespace, w["name"], journeys, w["kind"]) for w in sorted(workloads, key=lambda w: w["name"])
-            if w["kind"] in WORKLOAD_KINDS and w["name"] not in roe["protected_workloads"]]
+    workloads = [w for w in sorted(workloads, key=lambda w: w["name"])
+                 if w["kind"] in WORKLOAD_KINDS and w["name"] not in roe["protected_workloads"]]
     zones = sorted({n["zone"] for n in placement["nodes"] if n.get("zone") and not n.get("control_plane")})
-    plan += [{"hypothesis": f"Losing {zone} is not felt by users: every workload runs in another zone too.",
-              "action": {"type": "node_failure", "zone": zone, "mode": "lost"},
-              "journeys": journeys, "restore_after_s": RESTORE_AFTER_S} for zone in zones]
+    return workloads, zones
+
+
+def zone_lost(zone, journeys):
+    return {"hypothesis": f"Losing {zone} is not felt by users: every workload runs in another zone too.",
+            "action": {"type": "node_failure", "zone": zone, "mode": "lost"},
+            "journeys": journeys, "restore_after_s": RESTORE_AFTER_S}
+
+
+async def baseline_plan(conn, run_id, tools, roe, target):
+    """One pod deleted of every workload not protected, then every zone lost."""
+    namespace = roe["scope"]["namespaces"][0]
+    journeys = [j["name"] for j in target["journeys"]]
+    workloads, zones = await application_facts(conn, run_id, tools, roe)
+    plan = [delete_pod(namespace, w["name"], journeys, w["kind"]) for w in workloads]
+    plan += [zone_lost(zone, journeys) for zone in zones]
     return plan[:roe["max_experiments"]]
+
+
+# The faults of the random plan: a name for the hypothesis, the fault and its parameters.
+RANDOM_FAULTS = [
+    ("300 ms of network delay", "network", {"action": "delay", "latency": "300ms"}),
+    ("1 s of network delay", "network", {"action": "delay", "latency": "1000ms"}),
+    ("30% packet loss", "network", {"action": "loss", "loss": 30}),
+    ("CPU stress", "stress", {"cpu_workers": 2, "cpu_load": 100}),
+    ("memory stress", "stress", {"memory_workers": 1, "memory_mb": 256}),
+    ("one pod failed", "pod", {"action": "failure", "pods": "one"}),
+    ("one container killed", "pod", {"action": "container_kill", "pods": "one"}),
+    ("the clock an hour ahead", "time", {"offset": "+1h"}),
+]
+
+
+def random_space(namespace, workloads, zones, journeys, faults):
+    """Every change of the random plan, in a fixed order, so a seed always draws the same experiments."""
+    space = []
+    for w in workloads:
+        target = {"namespace": namespace, "kind": w["kind"], "name": w["name"]}
+        space.append(delete_pod(namespace, w["name"], journeys, w["kind"]))
+        space.append({"hypothesis": f"{w['name']} down is not felt by users.",
+                      "action": {"type": "patch", **target, "patch": {"spec": {"replicas": 0}}},
+                      "journeys": journeys, "restore_after_s": RESTORE_AFTER_S})
+        if faults:
+            space += [{"hypothesis": f"{w['name']} with {what} is not felt by users.",
+                       "action": {"type": "fault", **target, "fault": fault, "params": params},
+                       "journeys": journeys, "restore_after_s": RESTORE_AFTER_S}
+                      for what, fault, params in RANDOM_FAULTS]
+    return space + [zone_lost(zone, journeys) for zone in zones]
+
+
+def random_plan(space, seed, budget):
+    """budget experiments of the space, drawn without repeats by the seed."""
+    return random.Random(seed).sample(space, min(budget, len(space)))
 
 
 def report(result):
@@ -127,7 +183,8 @@ def report(result):
 
 async def main(argv=None):
     parser = argparse.ArgumentParser(description="Fixed experiments without the model (ADR-0032).")
-    parser.add_argument("plan", choices=["baseline", "verify", "checks", "undo"])
+    parser.add_argument("plan", choices=["baseline", "random", "verify", "checks", "undo"])
+    parser.add_argument("--seed", type=int, default=1, help="for the random plan: which experiments it draws")
     parser.add_argument("--app-dir", type=Path, default=APP_DIR)
     parser.add_argument("--all-journeys", action="store_true",
                         help="measure every journey of target.yaml in every experiment, as the agent does")
@@ -137,10 +194,11 @@ async def main(argv=None):
     target = config.load_target(args.app_dir / "target.yaml")
     scope = roe["scope"]["namespaces"]
     with db.connect() as conn:
-        run_id = db.create_run(conn, scope[0], args.plan, roe["max_level"], roe, 0, profile=target)
+        model = f"random-{args.seed}" if args.plan == "random" else args.plan
+        run_id = db.create_run(conn, scope[0], model, roe["max_level"], roe, 0, profile=target)
         if not db.claim_run(conn, run_id):
             raise SystemExit(f"run {run_id}: another run holds {scope[0]}")
-        print(f"run {run_id}: {args.plan}")
+        print(f"run {run_id}: {model}")
         try:
             tools = {t["name"] for t in await mcp_client.load_tools(roe["max_level"])}
             missing = runner.EXPERIMENT_TOOLS - tools
@@ -155,6 +213,13 @@ async def main(argv=None):
                     plan = [e for e in plan if e["action"]["name"] == args.only]
                 if args.all_journeys:
                     plan = [{**e, "journeys": [j["name"] for j in target["journeys"]]} for e in plan]
+            elif args.plan == "random":
+                faults = roe["faults"] and runner.FAULT_TOOLS <= tools
+                if not faults:
+                    print("faults are off (RoE or chart values): the random plan has no faults")
+                workloads, zones = await application_facts(conn, run_id, tools, roe)
+                space = random_space(scope[0], workloads, zones, [j["name"] for j in target["journeys"]], faults)
+                plan = random_plan(space, args.seed, roe["max_experiments"])
             else:
                 plan = await baseline_plan(conn, run_id, tools, roe, target)
             state = {"experiments": 0}
