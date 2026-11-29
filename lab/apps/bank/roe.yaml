@@ -13,6 +13,9 @@ allow_write_journeys: true
 # (evict every pod on the node, from every namespace, and the lost mode). whole_node in the lab only.
 node_actions: whole_node
 
+# Faults run by Chaos Mesh (network, stress, pod failure and kill, clock): true only where it is installed.
+faults: true
+
 # Workloads the agent may measure but never change or restart. Nothing here: both databases keep their
 # data on an emptyDir and load their demo data again when they start, so a restart is a test, not a loss.
 protected_workloads: []

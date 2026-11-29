@@ -14,7 +14,7 @@ EXPECT_KEYS = {"url_contains", "body_contains", "body_excludes"}
 NODE_ACTIONS = ["none", "scope_only", "whole_node"]
 
 # The safe value of every optional RoE setting: an RoE that says nothing allows nothing extra.
-ROE_DEFAULTS = {"allow_write_journeys": False, "node_actions": "none",
+ROE_DEFAULTS = {"allow_write_journeys": False, "node_actions": "none", "faults": False,
                 "max_experiments": 10, "max_restore_after_s": 60, "protected_workloads": [],
                 "max_model_rounds": 30}
 
@@ -53,6 +53,8 @@ def load_roe(path):
         raise ValueError(f"{path}: max_level must be one of {LEVELS}")
     if not isinstance(roe["allow_write_journeys"], bool):
         raise ValueError(f"{path}: allow_write_journeys must be true or false")
+    if not isinstance(roe["faults"], bool):
+        raise ValueError(f"{path}: faults must be true or false")
     # Not off: in YAML 1.1 an unquoted off is the boolean false.
     if roe["node_actions"] not in NODE_ACTIONS:
         raise ValueError(f"{path}: node_actions must be one of {NODE_ACTIONS}")

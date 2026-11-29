@@ -13,6 +13,9 @@ allow_write_journeys: true
 # (evict every pod on the node, from every namespace, and the lost mode). whole_node in the lab only.
 node_actions: whole_node
 
+# Faults run by Chaos Mesh (network, stress, pod failure and kill, clock): true only where it is installed.
+faults: true
+
 # Workloads the agent may measure but never change or restart. For state that is not persisted:
 # redis-cart keeps every cart on an emptyDir, so one restart deletes all of them.
 protected_workloads: [redis-cart]

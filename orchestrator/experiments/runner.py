@@ -3,6 +3,7 @@ written first, measure through it, restore, and judge. The model plans; this cod
 import asyncio
 import json
 import time
+import uuid
 
 from storage import db
 from experiments import judge
@@ -11,13 +12,21 @@ import config
 import mcp_client
 
 RUN_EXPERIMENT_NAME = "run_experiment"
-ACTIONS = ["patch", "delete_pod", "node_failure"]
+ACTIONS = ["patch", "delete_pod", "node_failure", "fault"]
+# What can be combined into one experiment (also): changes to workloads, not a node failure.
+COMBINABLE = ["patch", "delete_pod", "fault"]
+# The faults Chaos Mesh runs (ADR-0015), and the kind of object each is.
+FAULTS = {"network": "chaos-mesh.org/NetworkChaos", "stress": "chaos-mesh.org/StressChaos",
+          "pod": "chaos-mesh.org/PodChaos", "time": "chaos-mesh.org/TimeChaos"}
 
 MEASURE = "probe__measure_journeys"
 SNAPSHOT = "disrupt__snapshot_resource"
 PATCH = "disrupt__patch_resource"
 RESTORE = "disrupt__restore_snapshot"
 DELETE_POD = "disrupt__delete_pod"
+CREATE_FAULT = "disrupt__create_fault"
+DELETE_FAULT = "disrupt__delete_fault"
+FAULT_TOOLS = {CREATE_FAULT, DELETE_FAULT}
 
 # Every server tool an experiment needs; run_experiment is offered only when all of them are loaded.
 EXPERIMENT_TOOLS = {MEASURE, SNAPSHOT, PATCH, RESTORE, DELETE_POD}
@@ -35,10 +44,27 @@ NODE_FAILURE_TEXT = (
     "autoscaler, restore_after_s must leave time for a new node to join.")
 
 
-def run_experiment_tool(namespaces, journey_names, node_actions="none"):
+FAULT_TEXT = (
+    " fault (run by Chaos Mesh in the pods of one workload while it keeps running unchanged, removed after "
+    "restore_after_s; fault and params: network with action delay {latency, jitter}, loss {loss: percent}, "
+    "partition, bandwidth {rate_kbps}, corrupt or duplicate {percent}, and to: another workload, to limit it "
+    "to the traffic to that one (a dependency slow or cut off for this caller only); stress {cpu_workers, "
+    "cpu_load, memory_workers, memory_mb} (load inside the pods, without the rollout a resource patch makes); "
+    "pod with action failure (the pods stay unavailable and are not replaced) or container_kill (the process "
+    "dies and restarts in place); time {offset: +1h, -30m} (the pods' clock moved, for tokens and "
+    "certificates that expire); every fault takes pods: all or one).")
+
+ALSO_TEXT = (
+    " also: a second change, of type patch, delete_pod or fault, made right after the first and restored "
+    "with it, for failures that come together (a dependency slow while a pod of the caller restarts). Use "
+    "it once a single change has held, to find out whether two together break what each one alone does not.")
+
+
+def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=False):
     """The run_experiment tool for one run, with the run's namespaces and the profile's journeys as enums.
-    node_failure is offered only when the RoE allows node actions and the node tools are loaded."""
-    actions = ACTIONS if node_actions != "none" else [a for a in ACTIONS if a != "node_failure"]
+    node_failure is offered only when the RoE allows node actions and the node tools are loaded; fault only
+    when the fault tools are loaded."""
+    actions = [a for a in ACTIONS if (a != "node_failure" or node_actions != "none") and (a != "fault" or faults)]
     modes = node_failure.MODES if node_actions == "whole_node" else ["drain"]
     return {
         "name": RUN_EXPERIMENT_NAME,
@@ -53,6 +79,7 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none"):
             "Actions: patch (a strategic merge patch on any object in scope; it is snapshotted first and "
             "restored after restore_after_s), delete_pod (one running pod of a workload; its controller replaces "
             "it, nothing is restored)" + (NODE_FAILURE_TEXT if node_actions != "none" else ".") +
+            (FAULT_TEXT if faults else "") + ALSO_TEXT +
             " The timeline has one character per second: . ok, s slow, x failed, "
             "_ no answer, | the action and the restore."
         ),
@@ -70,6 +97,10 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none"):
                                  "description": "For patch and delete_pod: group/Kind, for example apps/Deployment."},
                         "name": {"type": "string", "description": "For patch and delete_pod."},
                         "patch": {"type": "object", "description": "For type patch: the strategic merge patch."},
+                        **({"fault": {"type": "string", "enum": list(FAULTS), "description": "For type fault."},
+                            "params": {"type": "object", "description": "For type fault: the fault's parameters."},
+                            "to": {"type": "string", "description": "For a network fault: the workload whose traffic it limits it to."}}
+                           if faults else {}),
                         **({"node": {"type": "string", "description": "For node_failure: one node, from Placement."},
                             "zone": {"type": "string", "description": "For node_failure: every worker node of a zone."},
                             "mode": {"type": "string", "enum": modes, "description": "For node_failure."}}
@@ -77,6 +108,8 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none"):
                     },
                     "required": ["type"],
                 },
+                "also": {"type": "object", "description": "Optional: a second change (patch, delete_pod or fault), "
+                                                       "with the same fields as action, made right after it and restored with it."},
                 "journeys": {"type": "array", "items": {"type": "string", "enum": journey_names},
                              "description": "The journeys to measure, from the profile."},
                 "restore_after_s": {"type": "integer",
@@ -98,32 +131,59 @@ def check(args, roe, target, done):
         return f"the run already ran its {roe['max_experiments']} experiments"
     if action.get("type") not in ACTIONS:
         return f"action.type must be one of {ACTIONS}"
+    also = args.get("also")
     if action["type"] == "node_failure":
         # Which nodes, and whether protected workloads run on them, is checked against the placement
         # in run_experiment, just before anything is touched.
         error = node_failure.check(action, roe)
         if error:
             return error
+        if also:
+            return "a node failure cannot be combined with another change (also)"
     else:
-        if action.get("namespace") not in roe["scope"]["namespaces"]:
-            return f"namespace '{action.get('namespace')}' is out of scope"
-        kind = str(action.get("kind", ""))
-        if "/" not in kind or not action.get("name"):
-            return "action needs kind as group/Kind and a name"
-        if config.denied(kind, roe["deny"]):
-            return f"kind '{kind}' is denied by the Rules of Engagement"
-        if action["name"] in roe["protected_workloads"]:
-            return f"'{action['name']}' is protected by the Rules of Engagement: measure it, never change it"
+        error = check_change(action, roe)
+        if error:
+            return error
+    if also is not None:
+        if not isinstance(also, dict) or also.get("type") not in COMBINABLE:
+            return f"also must be a second change of type {', '.join(COMBINABLE)}"
+        error = check_change(also, roe)
+        if error:
+            return f"also: {error}"
     if not names or any(name not in profile for name in names):
         return f"journeys must be names from the profile: {sorted(profile)}"
     if not roe["allow_write_journeys"] and any(profile[name].get("writes") for name in names):
         return "journeys that write data are not allowed by the Rules of Engagement"
-    if action["type"] == "patch" and (not isinstance(action.get("patch"), dict) or not action["patch"]):
-        return "a patch action needs a non-empty patch"
-    if action["type"] in ("patch", "node_failure"):
+    if {action["type"], (also or {}).get("type")} & {"patch", "fault", "node_failure"}:
         restore_after = args.get("restore_after_s")
         if not config.positive_int(restore_after) or restore_after > roe["max_restore_after_s"]:
             return f"restore_after_s must be 1 to {roe['max_restore_after_s']}"
+    return None
+
+
+def check_change(action, roe):
+    """The rules of one change to a workload (patch, delete_pod or fault). Returns an error, or None."""
+    if action.get("namespace") not in roe["scope"]["namespaces"]:
+        return f"namespace '{action.get('namespace')}' is out of scope"
+    kind = str(action.get("kind", ""))
+    if "/" not in kind or not action.get("name"):
+        return "action needs kind as group/Kind and a name"
+    if config.denied(kind, roe["deny"]):
+        return f"kind '{kind}' is denied by the Rules of Engagement"
+    for name in (action["name"], action.get("to")):
+        if name in roe["protected_workloads"]:
+            return f"'{name}' is protected by the Rules of Engagement: measure it, never change it"
+    if action["type"] == "patch" and (not isinstance(action.get("patch"), dict) or not action["patch"]):
+        return "a patch action needs a non-empty patch"
+    if action["type"] == "fault":
+        if not roe["faults"]:
+            return "faults are not allowed by the Rules of Engagement"
+        if action.get("fault") not in FAULTS:
+            return f"a fault needs fault: one of {', '.join(FAULTS)}"
+        if not isinstance(action.get("params", {}), dict):
+            return "a fault's params must be an object"
+        if action.get("to") is not None and (action["fault"] != "network" or not isinstance(action["to"], str)):
+            return "to is the name of a workload, for a network fault only"
     return None
 
 
@@ -160,6 +220,48 @@ async def wait_for_steady(measure, journeys, steady, settings):
     return None, steps, problem
 
 
+async def make_change(conn, run_id, step_id, call, part, restore_after):
+    """Make one change to a workload, its undo written first. Returns (what was done, error): the steps,
+    the undo and its id for a change that is restored, or the error of a change that was not made."""
+    target = {"namespace": part["namespace"], "kind": part["kind"], "name": part["name"]}
+    what = f"{part['type']} {part['kind']} {part['name']}"
+    if part["type"] == "delete_pod":
+        deleted = await call(DELETE_POD, target)
+        if deleted["is_error"]:
+            return {"steps": [deleted["step"]]}, f"delete_pod failed: {deleted['content']}"
+        return {"steps": [deleted["step"]], "what": what}, None
+    if part["type"] == "patch":
+        snap = await call(SNAPSHOT, target)
+        if snap["is_error"]:
+            return {"steps": [snap["step"]]}, f"snapshot failed: {snap['content']}"
+        undo = {"tool": RESTORE, "args": {"snapshot_id": snap["content"]["snapshot_id"]}}
+        undo_id = db.add_undo(conn, run_id, step_id, undo)
+        changed = await call(PATCH, {**target, "patch": part["patch"],
+                                     "resource_version": snap["content"]["resource_version"]})
+        done = {"steps": [snap["step"], changed["step"]], "undo": undo, "undo_id": undo_id, "what": what}
+        if changed["is_error"]:
+            # Nothing changed: restoring only deletes the snapshot.
+            await call(RESTORE, undo["args"])
+            db.finish_undo(conn, undo_id, "done")
+            return done, f"patch rejected: {changed['content']}"
+        return done, None
+    # A fault: its name is chosen here, so its undo is written before it exists.
+    name = f"chaos-fault-{uuid.uuid4().hex[:12]}"
+    undo = {"tool": DELETE_FAULT, "args": {"namespace": part["namespace"], "fault_kind": FAULTS[part["fault"]],
+                                           "fault_name": name}}
+    undo_id = db.add_undo(conn, run_id, step_id, undo)
+    created = await call(CREATE_FAULT, {**target, "fault": part["fault"], "params": part.get("params") or {},
+                                        "duration_s": restore_after, "fault_name": name,
+                                        **({"to": part["to"]} if part.get("to") else {})})
+    done = {"steps": [created["step"]], "undo": undo, "undo_id": undo_id, "what": what}
+    if created["is_error"]:
+        # Not created: deleting it finds nothing, which is done.
+        await call(DELETE_FAULT, undo["args"])
+        db.finish_undo(conn, undo_id, "done")
+        return done, f"fault refused: {created['content']}"
+    return done, None
+
+
 def second_of(moment, measurement):
     """The second of the measurement in which a moment fell. k6 starts about a second after started_at,
     so one second is taken off: marking an action early is safe, marking it late would put its first
@@ -182,8 +284,9 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     steady = target["steady_state"]
     entry = target["entrypoint"]
     settings = target["measurement"]
-    restore_after = args.get("restore_after_s", 0) if action["type"] in ("patch", "node_failure") else 0
-    target_args = {"namespace": action.get("namespace"), "kind": action.get("kind"), "name": action.get("name")}
+    parts = [action] + ([args["also"]] if args.get("also") else [])
+    restore_after = (args.get("restore_after_s", 0)
+                     if {p["type"] for p in parts} & {"patch", "fault", "node_failure"} else 0)
 
     async def call(name, call_args):
         return json.loads(await mcp_client.call_tool(conn, run_id, server_tools, scope, name, call_args))
@@ -238,35 +341,42 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     await asyncio.sleep(warmup + before_action)
     restore_time = None
 
-    # 3. The action. For a patch, the snapshot and its undo are written before the change.
-    if action["type"] == "patch":
-        snap = await call(SNAPSHOT, target_args)
-        if snap["is_error"]:
-            measuring.cancel()
-            return finish({"error": f"snapshot failed: {snap['content']}", "steps": {**steps, "snapshot": snap["step"]}})
-        undo = {"tool": RESTORE, "args": {"snapshot_id": snap["content"]["snapshot_id"]}}
-        undo_id = db.add_undo(conn, run_id, step_id, undo)
-        changed = await call(PATCH, {**target_args, "patch": action["patch"],
-                                     "resource_version": snap["content"]["resource_version"]})
-        action_time = time.time()
-        steps |= {"snapshot": snap["step"], "action": changed["step"]}
-        if changed["is_error"]:
-            # Nothing changed: restoring only deletes the snapshot.
-            await call(RESTORE, undo["args"])
-            db.finish_undo(conn, undo_id, "done")
-            measuring.cancel()
-            return finish({"error": f"patch rejected: {changed['content']}", "steps": steps})
-        await asyncio.sleep(restore_after)
-        restored = await call(RESTORE, undo["args"])
-        steps["restore"] = restored["step"]
-        if restored["is_error"]:
-            db.finish_undo(conn, undo_id, "failed")
-            measuring.cancel()
-            finish({"error": f"restore failed: {restored['content']}", "steps": steps})
-            raise RuntimeError(f"restore failed for {action['kind']} {action['name']}; undo {undo_id} is still pending")
-        db.finish_undo(conn, undo_id, "done")
-        restore_time = time.time()
-    elif action["type"] == "node_failure":
+    # 3. The action. Every undo is written before its change: a snapshot for a patch, the name of a fault.
+    if action["type"] != "node_failure":
+        applied = []
+        steps["action"] = []
+
+        async def undo(done):
+            """Restore one change: put its snapshot back, or delete its fault."""
+            restored = await call(done["undo"]["tool"], done["undo"]["args"])
+            db.finish_undo(conn, done["undo_id"], "failed" if restored["is_error"] else "done")
+            return restored
+
+        for part in parts:
+            done, error = await make_change(conn, run_id, step_id, call, part, restore_after)
+            steps["action"] += done.get("steps", [])
+            if error:
+                # The change that failed was not made; the ones before it are undone.
+                for earlier in reversed(applied):
+                    await undo(earlier)
+                measuring.cancel()
+                return finish({"error": error, "steps": steps})
+            applied.append(done)
+            if len(applied) == 1:
+                action_time = time.time()
+        restorable = [done for done in applied if done.get("undo")]
+        if restorable:
+            await asyncio.sleep(restore_after)
+            steps["restore"] = []
+            for done in reversed(restorable):
+                restored = await undo(done)
+                steps["restore"].append(restored["step"])
+                if restored["is_error"]:
+                    measuring.cancel()
+                    finish({"error": f"restore failed: {restored['content']}", "steps": steps})
+                    raise RuntimeError(f"restore failed for {done['what']}; undo {done['undo_id']} is still pending")
+            restore_time = time.time()
+    else:
         undos = {}
 
         async def roll_back(reason, failed_step):
@@ -333,13 +443,6 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
                 raise RuntimeError(f"restore failed for node {node}; undo {undos[node]} is still pending")
             db.finish_undo(conn, undos[node], "done")
         restore_time = time.time()
-    else:
-        deleted = await call(DELETE_POD, target_args)
-        action_time = time.time()
-        steps["action"] = deleted["step"]
-        if deleted["is_error"]:
-            measuring.cancel()
-            return finish({"error": f"delete_pod failed: {deleted['content']}", "steps": steps})
 
     # 4. Judge, once the measurement is complete.
     measured = await measuring

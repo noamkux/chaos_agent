@@ -5,6 +5,7 @@ scope:
 max_level: disrupt
 allow_write_journeys: true
 node_actions: scope_only
+faults: true
 protected_workloads: [db]
 max_experiments: 5
 max_restore_after_s: 90

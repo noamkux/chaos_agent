@@ -81,3 +81,92 @@ def test_the_schema_offers_node_failure_only_when_allowed():
     assert offered("none") == (["patch", "delete_pod"], None)
     assert offered("scope_only") == (["patch", "delete_pod", "node_failure"], ["drain"])
     assert offered("whole_node")[1] == ["drain", "lost"]
+
+
+def fault(**fields):
+    """A valid fault experiment: web slow to api."""
+    return {"hypothesis": "web holds with api 300 ms slower",
+            "action": {"type": "fault", "namespace": "shop", "kind": "apps/Deployment", "name": "web",
+                       "fault": "network", "params": {"action": "delay", "latency": "300ms"}, "to": "api", **fields},
+            "journeys": ["home"], "restore_after_s": 30}
+
+
+def test_a_fault_passes_and_needs_the_roe(roe, target):
+    assert runner.check(fault(), roe, target, 0) is None
+    assert "not allowed by the Rules" in runner.check(fault(), {**roe, "faults": False}, target, 0)
+
+
+@pytest.mark.parametrize("fields, message", [
+    ({"fault": "disk"}, "one of network"),
+    ({"params": "fast"}, "params must be an object"),
+    ({"to": "db"}, "protected"),
+    ({"fault": "stress", "params": {"cpu_load": 50}}, "network fault only"),
+])
+def test_fault_rules(roe, target, fields, message):
+    assert message in runner.check(fault(**fields), roe, target, 0)
+
+
+def test_a_fault_needs_a_restore_time(roe, target):
+    assert "restore_after_s" in runner.check({**fault(), "restore_after_s": None}, roe, target, 0)
+
+
+def test_two_changes_together(roe, target):
+    also = {"type": "delete_pod", "namespace": "shop", "kind": "apps/Deployment", "name": "web"}
+    assert runner.check({**fault(), "also": also}, roe, target, 0) is None
+    # A deleted pod alone needs no restore time; with a fault it does.
+    combined = {**experiment(type="delete_pod"), "restore_after_s": None,
+                "also": {"type": "fault", "namespace": "shop", "kind": "apps/Deployment", "name": "api",
+                         "fault": "stress", "params": {"cpu_load": 80}}}
+    assert "restore_after_s" in runner.check(combined, roe, target, 0)
+    assert "also: " in runner.check({**fault(), "also": {**also, "name": "db"}}, roe, target, 0)
+    assert "also must be" in runner.check({**fault(), "also": {"type": "node_failure", "zone": "zone-a"}}, roe, target, 0)
+    zone = {"hypothesis": "losing zone-a", "action": {"type": "node_failure", "zone": "zone-a", "mode": "drain"},
+            "journeys": ["home"], "restore_after_s": 60, "also": also}
+    assert "cannot be combined" in runner.check(zone, roe, target, 0)
+
+
+def test_the_schema_offers_faults_only_when_on():
+    def actions(faults):
+        schema = runner.run_experiment_tool(["shop"], ["home"], "none", faults)
+        return schema["input_schema"]["properties"]["action"]["properties"]["type"]["enum"], schema["description"]
+    assert actions(False)[0] == ["patch", "delete_pod"] and "Chaos Mesh" not in actions(False)[1]
+    assert actions(True)[0] == ["patch", "delete_pod", "fault"] and "Chaos Mesh" in actions(True)[1]
+
+
+class Calls:
+    """The server tools as make_change calls them, and the undo log, without a server or a database."""
+    def __init__(self, fail=()):
+        self.made, self.undos, self.fail = [], {}, set(fail)
+
+    async def __call__(self, name, args):
+        self.made.append((name, args))
+        error = name in self.fail
+        content = {"snapshot_id": "s1", "resource_version": "7"} if name == runner.SNAPSHOT else "refused" if error else {}
+        return {"step": len(self.made), "is_error": error, "content": content}
+
+
+@pytest.fixture
+def undo_log(monkeypatch):
+    log = {}
+    monkeypatch.setattr(runner.db, "add_undo", lambda conn, run_id, step_id, undo: log.setdefault(len(log) + 1, [undo, "pending"]) and len(log))
+    monkeypatch.setattr(runner.db, "finish_undo", lambda conn, undo_id, status: log[undo_id].__setitem__(1, status))
+    return log
+
+
+def test_a_fault_has_its_undo_written_before_it_is_created(undo_log):
+    import asyncio
+    calls = Calls()
+    done, error = asyncio.run(runner.make_change(None, 1, 1, calls, fault()["action"], 30))
+    assert error is None and calls.made[0][0] == runner.CREATE_FAULT
+    name = calls.made[0][1]["fault_name"]
+    assert undo_log[1] == [{"tool": runner.DELETE_FAULT, "args": {"namespace": "shop", "fault_kind": "chaos-mesh.org/NetworkChaos",
+                                                                    "fault_name": name}}, "pending"]
+    assert calls.made[0][1]["duration_s"] == 30 and calls.made[0][1]["to"] == "api"
+
+
+def test_a_refused_fault_or_patch_leaves_no_undo_pending(undo_log):
+    import asyncio
+    _, error = asyncio.run(runner.make_change(None, 1, 1, Calls(fail={runner.CREATE_FAULT}), fault()["action"], 30))
+    assert "fault refused" in error and undo_log[1][1] == "done"
+    _, error = asyncio.run(runner.make_change(None, 1, 1, Calls(fail={runner.PATCH}), experiment()["action"], 30))
+    assert "patch rejected" in error and undo_log[2][1] == "done"

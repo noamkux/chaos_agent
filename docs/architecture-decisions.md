@@ -1058,8 +1058,8 @@ Option 4.
 
 ## ADR-0027: The prompt steers toward degradation, reproduction, and citing steps
 
-**Status:** Accepted, 2026-11-27
-**Related:** ADR-0014 (no catalog), ADR-0023 (the judge), ADR-0025 (not_run)
+**Status:** Accepted, 2026-11-27 (changed 2026-11-29)
+**Related:** ADR-0014 (no catalog), ADR-0023 (the judge), ADR-0025 (not_run), ADR-0032 (eval)
 
 ### Context
 The first disrupt run (2026-11-26, 13 experiments) showed four problems in how the agent worked:
@@ -1080,6 +1080,7 @@ Option 2.
 - **`not_run` and `inconclusive`** explained, with what each says about recovery.
 - **Citations by step,** and `run_experiment` now returns its own `step`.
 - **The summary:** confirmed weaknesses (with the steps that showed and reproduced them, which journeys, how they failed, for how long, and the recovery), unconfirmed, what held, and what to test next.
+- **Changed 2026-11-29, after the night's eval (ADR-0032):** no run on the weak app scaled a required dependency to 0, so five weaknesses were never tested: the prompt now asks for it once per component the journeys call, early, since an optional dependency down can stall its callers too. 2 to 7 experiments a run starved a service of CPU far below its request or pointed a probe at a missing path, which breaks any service: the prompt names both as teaching nothing. One run called the rollout stall specific to one service, while another found it in every gRPC service: before calling a weakness specific, the agent runs the same change on a similar component. With faults (ADR-0015): when to prefer a fault to a patch, start small and widen (one pod before all, a moderate value before a severe one), and combine two changes once single ones held.
 
 ### Consequences
 - **Gains:** in the run of 2026-11-27 there were no scale-to-zero experiments, two findings were reproduced (productcatalog, shipping), every experiment was cited by step, and the hidden cart-to-shipping coupling was reported with a clear note that the call path was inferred.

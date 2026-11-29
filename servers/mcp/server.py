@@ -15,7 +15,7 @@ TOOLS_BY_LEVEL = {
     "probe": [probe.measure_journeys],
     "disrupt": [disrupt.snapshot_resource, disrupt.patch_resource, disrupt.restore_snapshot,
                 disrupt.delete_pod, disrupt.cordon_node, disrupt.taint_node_lost, disrupt.evict_pods,
-                disrupt.restore_node],
+                disrupt.restore_node, disrupt.create_fault, disrupt.delete_fault],
     
 }
 

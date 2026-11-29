@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import uuid
 from typing import Any
 
@@ -157,6 +158,203 @@ def delete_pod(namespace: str, kind: str, name: str) -> dict[str, Any]:
     except ApiException as error:
         raise api_error(f"delete a pod of {kind} {name}", error)
     return {"deleted_pod": running[0], "running_before": len(running)}
+
+
+# Faults run by Chaos Mesh (ADR-0015), in the pods of one workload while it keeps running unchanged:
+# network (delay, loss, partition, bandwidth, corrupt, duplicate), stress (CPU, memory), pod (failure: the
+# pods stay unavailable and are not replaced; container_kill: the process dies and restarts in place),
+# and time (the pods' clock moved). The object is built here from a few parameters, never written by the
+# caller, so a fault selects only the pods of one workload in scope, and its duration stops it even if
+# nothing deletes it. Its name is chosen by the caller, so the undo can be written before it exists.
+FAULT_KINDS = {"network": "chaos-mesh.org/NetworkChaos", "stress": "chaos-mesh.org/StressChaos",
+               "pod": "chaos-mesh.org/PodChaos", "time": "chaos-mesh.org/TimeChaos"}
+FAULT_NAME = re.compile(r"^chaos-fault-[0-9a-f]{12}$")
+FAULT_LABEL = "chaos-agent.io/fault"
+# Chaos Mesh stops a fault after its duration: the time it should last and this, in case it is never
+# deleted (the orchestrator stopped before its restore).
+FAULT_GRACE_S = 30
+MAX_FAULT_S = 600
+MAX_LATENCY_MS = 5000
+MAX_STRESS_WORKERS = 4
+MAX_STRESS_MEMORY_MB = 1024
+MAX_PERCENT = 100
+MAX_TIME_OFFSET_S = 24 * 3600
+PARAMS = {
+    "network": {"action", "latency", "jitter", "loss", "percent", "rate_kbps", "pods"},
+    "stress": {"cpu_workers", "cpu_load", "memory_workers", "memory_mb", "pods"},
+    "pod": {"action", "pods"},
+    "time": {"offset", "pods"},
+}
+NETWORK_ACTIONS = ("delay", "loss", "partition", "bandwidth", "corrupt", "duplicate")
+
+
+def offset_seconds(text):
+    """A clock offset such as +1h, -30m or 90s in seconds, or None if it is not one."""
+    match = re.fullmatch(r"([+-]?)(\d+)(s|m|h)", str(text).strip())
+    if not match:
+        return None
+    value = int(match.group(2)) * {"s": 1, "m": 60, "h": 3600}[match.group(3)]
+    return -value if match.group(1) == "-" else value
+
+
+def milliseconds(text):
+    """A duration such as 300ms or 1.5s in milliseconds, or None if it is not one."""
+    value = str(text).strip()
+    for suffix, factor in (("ms", 1), ("s", 1000)):
+        if value.endswith(suffix):
+            try:
+                number = float(value[: -len(suffix)])
+            except ValueError:
+                return None
+            return number * factor if number >= 0 else None
+    return None
+
+
+def whole(value, low, high):
+    """value if it is a whole number from low to high, else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high else None
+
+
+def fault_spec(fault, params, selector, target_selector, duration_s, container=None):
+    """The spec of a Chaos Mesh object for one fault, from the caller's parameters, or a ToolError.
+    container is the workload's first container, for a container_kill."""
+    if fault not in FAULT_KINDS:
+        raise ToolError(f"fault must be one of {sorted(FAULT_KINDS)}")
+    unknown = set(params) - PARAMS[fault]
+    if unknown:
+        raise ToolError(f"a {fault} fault takes only {sorted(PARAMS[fault])}, not {sorted(unknown)}")
+    if not whole(duration_s, 1, MAX_FAULT_S):
+        raise ToolError(f"a fault lasts 1 to {MAX_FAULT_S} seconds")
+    pods = params.get("pods", "all")
+    if pods not in ("all", "one"):
+        raise ToolError("pods must be all or one")
+    spec = {"mode": pods, "selector": selector, "duration": f"{duration_s + FAULT_GRACE_S}s"}
+    if target_selector is not None and fault != "network":
+        raise ToolError("to is only for a network fault")
+    if fault == "pod":
+        action = {"failure": "pod-failure", "container_kill": "container-kill"}.get(params.get("action"))
+        if action is None:
+            raise ToolError("a pod fault's action is failure or container_kill")
+        spec["action"] = action
+        if action == "container-kill":
+            # One kill: the duration only keeps the object until it is deleted.
+            spec["containerNames"] = [container]
+        return spec
+    if fault == "time":
+        offset = offset_seconds(params.get("offset", ""))
+        if offset is None or offset == 0 or abs(offset) > MAX_TIME_OFFSET_S:
+            raise ToolError("offset moves the clock by up to 24h, such as +1h, -30m or 90s")
+        return {**spec, "timeOffset": f"{offset}s"}
+    if fault == "stress":
+        stressors = {}
+        if "cpu_workers" in params or "cpu_load" in params:
+            workers, load = whole(params.get("cpu_workers", 1), 1, MAX_STRESS_WORKERS), whole(params.get("cpu_load", 100), 1, 100)
+            if not workers or not load:
+                raise ToolError(f"cpu_workers is 1 to {MAX_STRESS_WORKERS} and cpu_load 1 to 100 (percent of a CPU each)")
+            stressors["cpu"] = {"workers": workers, "load": load}
+        if "memory_workers" in params or "memory_mb" in params:
+            workers, size = whole(params.get("memory_workers", 1), 1, MAX_STRESS_WORKERS), whole(params.get("memory_mb", 256), 1, MAX_STRESS_MEMORY_MB)
+            if not workers or not size:
+                raise ToolError(f"memory_workers is 1 to {MAX_STRESS_WORKERS} and memory_mb 1 to {MAX_STRESS_MEMORY_MB}")
+            stressors["memory"] = {"workers": workers, "size": f"{size}MB"}
+        if not stressors:
+            raise ToolError("a stress fault needs cpu_workers and cpu_load, or memory_workers and memory_mb")
+        return {**spec, "stressors": stressors}
+    action = params.get("action")
+    if action not in NETWORK_ACTIONS:
+        raise ToolError(f"a network fault's action is one of {', '.join(NETWORK_ACTIONS)}")
+    spec["action"] = action
+    if action == "delay":
+        latency, jitter = milliseconds(params.get("latency", "")), milliseconds(params.get("jitter", "0ms"))
+        if latency is None or not 0 < latency <= MAX_LATENCY_MS or jitter is None or jitter > latency:
+            raise ToolError(f"latency is above 0 and at most {MAX_LATENCY_MS}ms, jitter at most the latency, such as 300ms and 50ms")
+        spec["delay"] = {"latency": f"{latency:g}ms", "jitter": f"{jitter:g}ms"}
+    elif action == "loss":
+        loss = whole(params.get("loss"), 1, 100)
+        if not loss:
+            raise ToolError("loss is a whole percent of packets, 1 to 100")
+        spec["loss"] = {"loss": str(loss)}
+    elif action in ("corrupt", "duplicate"):
+        percent = whole(params.get("percent"), 1, MAX_PERCENT)
+        if not percent:
+            raise ToolError(f"{action} needs percent, a whole percent of packets, 1 to 100")
+        spec[action] = {action: str(percent)}
+    elif action == "bandwidth":
+        rate = whole(params.get("rate_kbps"), 1, 1_000_000)
+        if not rate:
+            raise ToolError("bandwidth needs rate_kbps, 1 to 1000000")
+        # buffer and limit as Chaos Mesh's examples have them; only the rate is the caller's.
+        spec["bandwidth"] = {"rate": f"{rate}kbps", "limit": 20971520, "buffer": 10000}
+    elif target_selector is None:
+        raise ToolError("a partition needs to: the workload it is cut off from")
+    if target_selector is not None:
+        # Only the traffic of this workload to that one: the rest of the network is untouched.
+        spec |= {"direction": "to", "target": {"mode": "all", "selector": target_selector}}
+    return spec
+
+
+def pod_selector(namespace, kind, name):
+    """A Chaos Mesh selector for the pods of one workload (its namespace and its matchLabels), and the
+    name of its first container."""
+    try:
+        workload = dynamic_client.get(resource_for(kind), name=name, namespace=namespace).to_dict()
+    except ApiException as error:
+        raise api_error(f"read {kind} {name}", error)
+    spec = workload.get("spec", {})
+    labels = (spec.get("selector") or {}).get("matchLabels")
+    if not labels:
+        raise ToolError(f"{kind} {name} has no spec.selector.matchLabels to find its pods")
+    containers = ((spec.get("template") or {}).get("spec") or {}).get("containers") or [{}]
+    return {"namespaces": [namespace], "labelSelectors": labels}, containers[0].get("name")
+
+
+def create_fault(namespace: str, kind: str, name: str, fault: str, params: dict[str, Any], duration_s: int,
+                 fault_name: str, to: str | None = None) -> dict[str, Any]:
+    """Start a Chaos Mesh fault in the pods of one workload: network (delay, loss, partition, bandwidth, corrupt, duplicate; to limits it to the traffic to another workload of the same kind), stress (CPU, memory), pod (failure, container_kill) or time (a clock offset). It stops by itself 30 s after duration_s. fault_name is chaos-fault- and 12 hex digits, chosen by the caller so its undo can be written first."""
+    check_scope(namespace)
+    if not FAULT_NAME.match(str(fault_name)):
+        raise ToolError("fault_name must be chaos-fault- and 12 hex digits")
+    selector, container = pod_selector(namespace, kind, name)
+    target = pod_selector(namespace, kind, to)[0] if to else None
+    spec = fault_spec(fault, params or {}, selector, target, duration_s, container)
+    fault_kind = FAULT_KINDS[fault]
+    resource = namespaced_kinds().get(fault_kind)
+    if resource is None:
+        raise ToolError(f"{fault_kind} is not served by this cluster: Chaos Mesh is not installed")
+    body = {"apiVersion": "chaos-mesh.org/v1alpha1", "kind": fault_kind.split("/")[1],
+            "metadata": {"name": fault_name, "namespace": namespace, "labels": {FAULT_LABEL: "true"}},
+            "spec": spec}
+    try:
+        dynamic_client.create(resource, body=body, namespace=namespace)
+    except ApiException as error:
+        raise api_error(f"create {fault_kind}", error)
+    return {"fault_kind": fault_kind, "fault_name": fault_name, "namespace": namespace, "spec": spec}
+
+
+def delete_fault(namespace: str, fault_kind: str, fault_name: str) -> dict[str, Any]:
+    """Stop a fault created by create_fault. A fault already gone (stopped by its duration, or deleted) is done."""
+    check_scope(namespace)
+    if fault_kind not in FAULT_KINDS.values():
+        raise ToolError(f"'{fault_kind}' is not a fault kind")
+    if not FAULT_NAME.match(str(fault_name)):
+        raise ToolError("fault_name must be chaos-fault- and 12 hex digits")
+    resource = namespaced_kinds().get(fault_kind)
+    if resource is None:
+        raise ToolError(f"{fault_kind} is not served by this cluster")
+    try:
+        obj = dynamic_client.get(resource, name=fault_name, namespace=namespace).to_dict()
+    except ApiException as error:
+        if error.status == 404:
+            return {"deleted": False, "fault_name": fault_name}
+        raise api_error(f"read {fault_kind} {fault_name}", error)
+    if (obj["metadata"].get("labels") or {}).get(FAULT_LABEL) != "true":
+        raise ToolError(f"'{fault_name}' was not created by the chaos agent")
+    try:
+        dynamic_client.delete(resource, name=fault_name, namespace=namespace)
+    except ApiException as error:
+        if error.status != 404:
+            raise api_error(f"delete {fault_kind} {fault_name}", error)
+    return {"deleted": True, "fault_name": fault_name}
 
 
 # Node actions, set by the cluster admin in the chart values (mcp.levels.disrupt.nodeActions):
