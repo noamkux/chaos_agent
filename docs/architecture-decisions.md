@@ -823,7 +823,7 @@ Each is checked before a run starts; a malformed file stops the run with a messa
 
 ## ADR-0021: Steady state is measured from user journeys, by k6 running inside the probe pod at a constant arrival rate
 
-**Status:** Accepted, 2026-11-26
+**Status:** Accepted, 2026-11-26 (expect added 2026-11-29)
 **Related:** ADR-0022 (arrival second), ADR-0023 (the judge), ADR-0026 (measurement settings)
 
 ### Context
@@ -853,12 +853,12 @@ This matches how chaos tools measure steady state: Litmus's continuous httpProbe
 - **k6 inside the probe pod** (option 1), copied from its official image pinned by digest.
 - **The open model:** k6's `constant-arrival-rate` executor, one scenario per journey, so a stuck journey cannot slow the measurement, and one journey's stuck users cannot take another journey's virtual users. Users k6 could not start are reported as `not_sent`.
 - **A new cookie jar per user,** so every iteration is a new session.
-- **Success by status code,** after following redirects; a step that fails ends the journey.
+- **Success by status code,** after following redirects; a step that fails ends the journey. A step may also `expect` a text in the final URL (`url_contains`, decoded) or in the body (`body_contains`), for applications that report a failure in a page that loads (added 2026-11-29: Bank of Anthos redirects a failed login to `/login?msg=Login Failed` with a 200); a step that misses it fails as `unexpected response`. Bodies are kept only for the steps that look in one.
 - **The probe server only counts; it never judges.** Judging stays in the orchestrator (ADR-0023).
 
 ### Consequences
 - **Gains:** works on any cluster with nothing installed; measures what users feel; a stuck system looks stuck.
-- **Trade-offs:** synthetic traffic, not real users. Success by status code only: a `200` page that says "something went wrong" counts as success (follow-up: an expected text per step, checked only for those requests). Response bodies are discarded to save memory, which is also why. One pod cannot generate heavy load: load experiments may need a Job or the operator later.
+- **Trade-offs:** synthetic traffic, not real users. A `200` page that says "something went wrong" counts as success unless the step expects a text: the application team has to know what its success looks like. Response bodies are discarded to save memory, except for steps that look in one. One pod cannot generate heavy load: load experiments may need a Job or the operator later.
 
 ### In the code
 - `servers/mcp/probe.py`: `measure_journeys`, `run_k6`, `summarize`.
@@ -1262,7 +1262,7 @@ Option 2 now; option 3 in the backlog. Undos are run through the same `call_tool
 
 ## ADR-0032: The eval compares the agent with a deterministic baseline, on a weak and a hardened application
 
-**Status:** Proposed, 2026-11-26 (ground truth, measures and baseline decided 2026-11-28; the ground truth and the scoring are built)
+**Status:** Accepted, 2026-11-29 (proposed 2026-11-26; ground truth, measures and baseline decided 2026-11-28; run the night of 2026-11-28: the agent finds what the baseline does not, above all on the hardened app, at $0.24 a run with Sonnet; eval/README.md)
 **Related:** ADR-0002 (chaos), ADR-0004 (lab and ground truth), ADR-0011 (deterministic or agent), ADR-0014 (no catalog), ADR-0033 (memory)
 
 ### Context

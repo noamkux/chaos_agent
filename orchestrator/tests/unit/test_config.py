@@ -119,6 +119,9 @@ def test_malformed_measurement_is_refused(tmp_path, measurement, message):
     ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "/"}]}] * 2}, "unique name"),
     ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "@evil.com/"}]}]}, "starting with /"),
     ({"steady_state": {"success_rate": 1.5, "p95_ms": 500}}, "success_rate"),
+    ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "/", "expect": {"status": 200}}]}]}, "expect"),
+    ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "/", "expect": {"url_contains": ""}}]}]}, "expect"),
+    ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "/", "expect": "/home"}]}]}, "expect"),
 ])
 def test_malformed_target_is_refused(tmp_path, change, message):
     with pytest.raises(ValueError, match=message):
@@ -128,3 +131,10 @@ def test_malformed_target_is_refused(tmp_path, change, message):
 @pytest.mark.parametrize("value, expected", [(1, True), (0, False), (-3, False), (True, False), ("5", False), (2.0, False)])
 def test_positive_int(value, expected):
     assert config.positive_int(value) is expected
+
+
+def test_a_step_may_expect_a_text_in_the_url_or_the_body(tmp_path):
+    step = {"method": "POST", "path": "/login", "expect": {"url_contains": "/home", "body_contains": "Balance"}}
+    target = config.load_target(write(tmp_path, "target.yaml", {**fixture_target(),
+                                                                 "journeys": [{"name": "login", "steps": [step]}]}))
+    assert target["journeys"][0]["steps"][0]["expect"] == {"url_contains": "/home", "body_contains": "Balance"}

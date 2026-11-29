@@ -5,6 +5,9 @@ import yaml
 
 LEVELS = ["observe", "probe", "disrupt"]
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
+# What a step may expect beyond a status under 400, for applications that report a failure in a page that
+# loads: a text in the final URL, after redirects, or in the body.
+EXPECT_KEYS = {"url_contains", "body_contains"}
 # none; scope_only: drain a node or zone, evicting only the pods in scope; whole_node: evict every pod on
 # it, and the lost mode, which reaches every namespace.
 NODE_ACTIONS = ["none", "scope_only", "whole_node"]
@@ -93,6 +96,10 @@ def load_target(path):
         for step in steps:
             if step.get("method") not in METHODS or not str(step.get("path", "")).startswith("/"):
                 raise ValueError(f"{path}: journey '{name}': every step needs a method and a path starting with /")
+            expect = step.get("expect")
+            if expect is not None and (not isinstance(expect, dict) or not expect or set(expect) - EXPECT_KEYS
+                                       or not all(isinstance(v, str) and v for v in expect.values())):
+                raise ValueError(f"{path}: journey '{name}': expect takes url_contains and body_contains, each a text")
     steady = target.get("steady_state") or {}
     rate, p95 = steady.get("success_rate"), steady.get("p95_ms")
     if not isinstance(rate, (int, float)) or isinstance(rate, bool) or not 0 < rate <= 1:

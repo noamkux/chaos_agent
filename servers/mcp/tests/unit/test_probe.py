@@ -40,6 +40,8 @@ def test_concurrent_users_per_journey(monkeypatch):
     ({"home": [{"method": "GTE", "path": "/"}]}, "a method and a path"),
     # A path that does not start with / could send the request to another host.
     ({"home": [{"method": "GET", "path": "@evil.com/x"}]}, "a method and a path"),
+    ({"home": [{"method": "GET", "path": "/", "expect": {"status": 200}}]}, "expect"),
+    ({"home": [{"method": "GET", "path": "/", "expect": {"body_contains": 5}}]}, "expect"),
 ])
 def test_check_journeys(journeys, message):
     with pytest.raises(ToolError, match=message):

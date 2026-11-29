@@ -34,14 +34,33 @@ export function run() {
     const jar = new http.CookieJar();
     let error = null;
     for (const step of config.journeys[name]) {
-        const res = http.request(step.method, config.base_url + step.path, step.form || null,
-            { jar, timeout: `${config.fail_request_after_s}s`, tags: { journey: name } });
+        const expect = step.expect || {};
+        const params = { jar, timeout: `${config.fail_request_after_s}s`, tags: { journey: name } };
+        // Bodies are discarded to save memory; kept only for a step that looks for a text in one.
+        if (expect.body_contains) {
+            params.responseType = 'text';
+        }
+        const res = http.request(step.method, config.base_url + step.path, step.form || null, params);
         if (res.status === 0) {
             error = res.error_code === 1050 ? 'timeout' : `network error ${res.error_code}`;
             break;
         }
         if (res.status >= 400) {
             error = `http ${res.status}`;
+            break;
+        }
+        // An application that reports a failure in a page that loads (a redirect to /login?msg=Login Failed)
+        // says what a success looks like in target.yaml. The final URL is decoded, so a message in it reads
+        // as written whether its spaces were sent as + or %20.
+        let url = String(res.url).replace(/\+/g, ' ');
+        try {
+            url = decodeURIComponent(url);
+        } catch (e) {
+            // A malformed escape: compare with the URL as it came.
+        }
+        if ((expect.url_contains && !url.includes(expect.url_contains))
+            || (expect.body_contains && !String(res.body || '').includes(expect.body_contains))) {
+            error = 'unexpected response';
             break;
         }
     }
