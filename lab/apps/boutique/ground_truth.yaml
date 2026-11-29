@@ -231,15 +231,15 @@ weaknesses:
   # dependency scaled to 0 (N6). Found by the agent in run 62 (steps 38, 74, 80), verified without the
   # model in run 65 (eval/baseline.py confirm). A network fault matches whatever its action (delay, loss,
   # partition).
+  # Each is reached two ways, so its action is a list of both: one weakness, counted once.
   - id: slow-paymentservice
     origin: natural
     verified: true
+    # On the caller, limited by to (as the agent does), or on paymentservice itself (as the random
+    # baseline does): the only caller of paymentservice is checkoutservice, so it is the same slow reply.
     action:
-      type: fault
-      kind: apps/Deployment
-      name: checkoutservice
-      fault: network
-      to: paymentservice
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: paymentservice}
+      - {type: fault, kind: apps/Deployment, name: paymentservice, fault: network}
     impact:
       verdict: broke
       journeys: [checkout]
@@ -248,12 +248,11 @@ weaknesses:
   - id: slow-productcatalogservice
     origin: natural
     verified: true
+    # On the caller, limited by to (as the agent does), or on productcatalogservice itself (as the random
+    # baseline does): every caller is slowed too, the same weakness wider.
     action:
-      type: fault
-      kind: apps/Deployment
-      name: frontend
-      fault: network
-      to: productcatalogservice
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: productcatalogservice}
+      - {type: fault, kind: apps/Deployment, name: productcatalogservice, fault: network}
     impact:
       verdict: broke
       journeys: [home, product, cart, checkout]
