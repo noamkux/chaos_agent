@@ -100,7 +100,11 @@ def value_matches(wanted, value):
 def action_matches(expected, action, zone_of):
     """Whether an experiment's action is the entry's action: every field the entry gives must be equal,
     sets must be set by the patch ("*" for any value, or for any path under it, "<=20m" for a quantity at
-    most that), and a zone also matches a single node of that zone."""
+    most that), and a zone also matches a single node of that zone. An entry whose action is a list is
+    one weakness reached by any of those actions, so it matches when one of them does, and is still
+    counted once."""
+    if isinstance(expected, list):
+        return any(action_matches(alternative, action, zone_of) for alternative in expected)
     for field, value in expected.items():
         if field == "sets":
             leaves = flatten(action.get("patch") or {})

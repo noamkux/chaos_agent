@@ -228,3 +228,19 @@ def test_an_expected_survival_not_verified_is_not_a_false_positive(truth):
     s = score.score_run(run(), rows, 0, truth, set())
     assert s["false_broke"] == [] and [u["step"] for u in s["unknown"]] == [1]
 
+
+
+def test_an_entry_with_alternative_actions_matches_any_and_counts_once(truth):
+    slow = {"id": "slow-db", "origin": "natural", "verified": True,
+            "action": [{"type": "fault", "kind": "apps/Deployment", "name": "api", "fault": "network", "to": "db"},
+                       {"type": "fault", "kind": "apps/Deployment", "name": "db", "fault": "network"}],
+            "impact": {"verdict": "broke", "journeys": ["cart"]}}
+    on_caller = {"type": "fault", "kind": "apps/Deployment", "name": "api", "fault": "network", "to": "db"}
+    on_dependency = {"type": "fault", "kind": "apps/Deployment", "name": "db", "fault": "network"}
+    assert score.action_matches(slow["action"], on_caller, {})
+    assert score.action_matches(slow["action"], on_dependency, {})
+    assert not score.action_matches(slow["action"], {**on_dependency, "fault": "stress"}, {})
+    with_slow = {**truth, "weaknesses": truth["weaknesses"] + [slow]}
+    rows = [experiment(1, on_caller, "broke", cart=True), experiment(2, on_dependency, "broke", cart=True)]
+    s = score.score_run(run(model="random-1"), rows, 0, with_slow, set())
+    assert s["weaknesses"] == 4 and s["found_broke"] == ["slow-db"] and s["unknown"] == []
