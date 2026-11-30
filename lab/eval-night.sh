@@ -6,6 +6,9 @@
 # Usage: lab/eval-night.sh check   checks everything the night needs; changes nothing
 #        lab/eval-night.sh score <log folder>   scores a night again (after the ground truth changed),
 #                                  into score-<HHMM>.md in that folder, beside the night's own score.md
+#        lab/eval-night.sh sonnet  only Sonnet again, 3 runs on the hardened app then 3 on the weak one,
+#                                  each from empty memory, after a change to the prompt (DEADLINE=17:00
+#                                  for a day); the random runs of a night stay as they are
 #        lab/eval-night.sh run     the night, most important first, until DEADLINE (default 08:00),
 #                                  every run with Chaos Mesh faults:
 #          1. boutique: the random baseline with seeds 1 to 3 (eval/baseline.py random), then Sonnet 3
@@ -525,7 +528,7 @@ print(f"the hardened app requests {cpu:.1f} CPU and {mem:.0f} MiB")'
   [ "$ok" -eq 1 ] && echo "ready for the night" || { echo "not ready"; return 1; }
 }
 
-night() {
+begin() {
   mkdir -p "$LOG_DIR"
   trap on_interrupt INT TERM
   trap finish EXIT
@@ -535,6 +538,10 @@ night() {
   check > "$LOG_DIR/00-check.log" 2>&1 || die "the check failed, see $LOG_DIR/00-check.log"
   start_load_log
   log "night $STAMP, after run $(last_run), until $DEADLINE; logs in $LOG_DIR"
+}
+
+night() {
+  begin
 
   # The memory as it is now, built by the old judge, kept apart for the whole night.
   start_series before
@@ -574,7 +581,8 @@ night() {
 
   # 3. The bank, another application with no change to the code: its memory from empty, and what the
   # night leaves in its namespace (the memory it had before is kept in a table).
-  start_series bank-before "$BANK_NAMESPACE"
+  # A series name is part of a table name, so no hyphen in it.
+  start_series bank_before "$BANK_NAMESPACE"
   end_series "$LOG_DIR/memory-bank-before.log" || { STOP=1; return; }
   for i in 1 2; do
     do_step "bank-sonnet-$i" 33 "Bank, Sonnet run $i of 2, remembering the bank runs before it" agent_run "$SONNET" bank
@@ -584,6 +592,45 @@ night() {
   done
 }
 
+# Sonnet again on both Boutique apps, after a change to the prompt, the random runs of a night kept as
+# they are (the prompt does not touch them): the hardened app first, then the weak one, each with its
+# memory from empty. The memory as it was is put back at the end unless the weak series ran, whose
+# memory is then left, as a night leaves it.
+sonnet_again() {
+  PLANNED=8
+  begin
+  start_series before
+  FINAL_MEMORY="$CURRENT_MEMORY"
+  end_series "$LOG_DIR/00-memory.log" || die "saving the memory failed, see $LOG_DIR/00-memory.log"
+
+  start_series hardened_again
+  if do_step to-hardened 12 "Switch to boutique-hardened: 3 replicas, zone spread, PDBs, preStop" to_hardened; then
+    for i in 1 2 3; do
+      do_step "hardened-sonnet-$i" 40 "Hardened app, Sonnet run $i of 3 with the new prompt, remembering the ones before it" agent_run "$SONNET"
+    done
+  fi
+  [ "$STOP" -eq 0 ] || return
+  end_series "$LOG_DIR/memory-hardened-again.log" || { STOP=1; return; }
+  if [ "$APP" = "hardened" ]; then
+    do_step to-weak 12 "Back to the weak app (lab/apps/boutique), PDBs deleted" to_weak || { [ "$APP" = "weak" ] || STOP=1; }
+  fi
+  [ "$STOP" -eq 0 ] && [ "$APP" = "weak" ] || return
+
+  start_series sonnet_again
+  FINAL_MEMORY="$CURRENT_MEMORY"
+  for i in 1 2 3; do
+    do_step "weak-sonnet-$i" 40 "Weak app, Sonnet run $i of 3 with the new prompt, remembering the ones before it" agent_run "$SONNET"
+  done
+}
+
+# On a laptop, keep it awake while the eval runs. Where inhibiting is not allowed (the lab machine has
+# no login session: "Access denied"), go on without it rather than stop.
+awake() {
+  if [ -z "${EVAL_NIGHT_INHIBITED:-}" ] && systemd-inhibit --what=sleep:idle --who=chaos-agent --why=check true >/dev/null 2>&1; then
+    EVAL_NIGHT_INHIBITED=1 exec systemd-inhibit --what=sleep:idle --who=chaos-agent --why="overnight eval" "$0" "$1"
+  fi
+}
+
 case "${1:-}" in
   check) mkdir -p "$LOG_DIR" && check ;;
   score)
@@ -591,12 +638,7 @@ case "${1:-}" in
     LOG_DIR="$(cd "$2" && pwd)"
     SCORE_FILE="score-$(date +%H%M).md"
     score_night "$LOG_DIR/score.log" ;;
-  run)
-    # On a laptop, keep it awake for the whole night; a server without a login session has nothing to inhibit.
-    if [ -z "${EVAL_NIGHT_INHIBITED:-}" ] && systemd-inhibit --list >/dev/null 2>&1; then
-      EVAL_NIGHT_INHIBITED=1 exec systemd-inhibit --what=sleep:idle \
-        --who=chaos-agent --why="overnight eval" "$0" run
-    fi
-    night ;;
-  *) echo "usage: $0 check | run | score <log folder>" >&2; exit 2 ;;
+  run) awake run; night ;;
+  sonnet) awake sonnet; sonnet_again ;;
+  *) echo "usage: $0 check | run | sonnet | score <log folder>" >&2; exit 2 ;;
 esac
