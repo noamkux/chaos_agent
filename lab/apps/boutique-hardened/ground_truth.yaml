@@ -82,9 +82,10 @@ weaknesses:
   # Found by the agent on this app (runs 41 and 43): an optional dependency down is not felt for good,
   # but for about 21 s every journey that calls it times out before frontend gives up on it, the same
   # slow failure as a required one. 3 replicas do not help when every replica is gone.
+  # Broke once (run 43) and held twice on the night of 2026-11-29 (runs 78 and 79): not scored until it is settled.
   - id: optional-down-adservice
     origin: natural
-    verified: true
+    verified: false
     action:
       type: patch
       kind: apps/Deployment
@@ -93,7 +94,7 @@ weaknesses:
     impact:
       verdict: broke
       journeys: [home, product]
-    proof: run 43 step 109, checkout failed with timeouts for about 21 s
+    proof: "run 43 step 109, checkout failed with timeouts for about 21 s; held in run 78 (random) and run 79 step 15 (a one-second blip)"
 
   - id: optional-down-recommendationservice
     origin: natural
@@ -152,11 +153,11 @@ weaknesses:
     proof: to verify by the night's runs; on the weak app it broke about half the time
 
   # With Chaos Mesh (2026-11-29): a required dependency that is slow, not down. The code has no timeout or
-  # fallback on it, as on the weak app, and replicas do not help when every pod of it is slow. Unverified
-  # here: found on the weak app (run 62), to verify on this one before it is scored.
+  # fallback on it, as on the weak app, and replicas do not help when every pod of it is slow. Found on the
+  # weak app (run 62), verified here on the night of 2026-11-29.
   - id: slow-paymentservice
     origin: natural
-    verified: false
+    verified: true
     # On the caller, limited by to (as the agent does), or on paymentservice itself (as the random
     # baseline does): the only caller of paymentservice is checkoutservice, so it is the same slow reply.
     action:
@@ -165,11 +166,11 @@ weaknesses:
     impact:
       verdict: broke
       journeys: [checkout]
-    proof: to verify on this app; on the weak app (run 62 step 38) 2 s of delay kept checkout slow for about 41 s
+    proof: "broke in runs 76 and 81 of the night of 2026-11-29; on the weak app (run 62 step 38) 2 s of delay kept checkout slow for about 41 s"
 
   - id: slow-productcatalogservice
     origin: natural
-    verified: false
+    verified: true
     # On the caller, limited by to (as the agent does), or on productcatalogservice itself (as the random
     # baseline does): every caller is slowed too, the same weakness wider.
     action:
@@ -178,7 +179,70 @@ weaknesses:
     impact:
       verdict: broke
       journeys: [home, product, cart, checkout]
-    proof: to verify on this app; on the weak app (run 62 steps 74 and 80) packet loss made every journey slow
+    proof: "broke in runs 77, 78, 80 and 81 of the night of 2026-11-29; on the weak app (run 62 steps 74 and 80) packet loss made every journey slow"
+
+  # Found on the night of 2026-11-29 by both the random baseline and Sonnet (runs 76 to 81): a slow
+  # dependency stalls its callers for every gRPC dependency, not only payment and productcatalog. Nothing
+  # in the callers times out or falls back, optional dependencies (recommendation, email) included. The
+  # night is scored against the answer key before these entries too, since they came from its own runs.
+  # Each is a fault on a caller limited by to, or on the dependency itself.
+  - id: slow-currencyservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: currencyservice}
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: currencyservice}
+      - {type: fault, kind: apps/Deployment, name: currencyservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: "300 ms on currencyservice broke every journey in runs 76 step 41 and 77 step 44, 1 s in run 78 step 62; from frontend, run 79 step 86 (300 ms) and run 81 step 101 (500 ms)"
+
+  - id: slow-cartservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: cartservice}
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: cartservice}
+      - {type: fault, kind: apps/Deployment, name: cartservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: "300 ms on cartservice broke every journey in run 76 step 84; from frontend, run 80 step 27 (300 ms)"
+
+  - id: slow-recommendationservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: recommendationservice}
+      - {type: fault, kind: apps/Deployment, name: recommendationservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [product, cart, checkout]
+    proof: "1 s on recommendationservice in run 76 step 67; from frontend, run 79 step 29 (1 s)"
+
+  - id: slow-shippingservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: shippingservice}
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: shippingservice}
+      - {type: fault, kind: apps/Deployment, name: shippingservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [cart, checkout]
+    proof: "30% loss on shippingservice in run 77 step 29; on shippingservice, run 80 steps 64, 70 and 76 (500 ms and 150 ms), run 81 step 81 (500 ms)"
+
+  - id: slow-emailservice
+    origin: natural
+    verified: false
+    action:
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: emailservice}
+      - {type: fault, kind: apps/Deployment, name: emailservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: "seen once, run 80 step 21 (1 s from checkoutservice broke checkout); on the weak app every time"
 
 trivial:
   - id: T1

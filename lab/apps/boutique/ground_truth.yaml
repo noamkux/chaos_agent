@@ -258,6 +258,128 @@ weaknesses:
       journeys: [home, product, cart, checkout]
     proof: run 65 steps 11 and 16, 30% packet loss broke every journey both times; run 62 steps 74 and 80, p95 up to 11 s
 
+  # Found on the night of 2026-11-29 by both the random baseline and Sonnet (runs 70 to 75): a slow
+  # dependency stalls its callers for every gRPC dependency, not only payment and productcatalog. Nothing
+  # in the callers times out or falls back, optional dependencies (recommendation, email) included. The
+  # night is scored against the answer key before these entries too, since they came from its own runs.
+  # Each is a fault on a caller limited by to, or on the dependency itself.
+  - id: slow-currencyservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: currencyservice}
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: currencyservice}
+      - {type: fault, kind: apps/Deployment, name: currencyservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: "300 ms on currencyservice broke every journey in runs 70 step 42 and 71 step 46, 1 s in run 72 step 60; from frontend, run 73 step 64 (200 ms) and run 75 step 112 (partition)"
+
+  - id: slow-cartservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: cartservice}
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: cartservice}
+      - {type: fault, kind: apps/Deployment, name: cartservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [home, product, cart, checkout]
+    proof: "300 ms on cartservice broke every journey in run 70 step 88; from frontend, run 74 steps 33 (100 ms) and 112 (20% loss) and run 75 step 50 (200 ms); slow, no error"
+
+  - id: slow-recommendationservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: recommendationservice}
+      - {type: fault, kind: apps/Deployment, name: recommendationservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [product, cart, checkout]
+    proof: "1 s on recommendationservice in run 70 step 70; from frontend, run 74 step 51 (1 s) and steps 85 and 94 (partition), run 75 step 8 (partition)"
+
+  - id: slow-shippingservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: frontend, fault: network, to: shippingservice}
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: shippingservice}
+      - {type: fault, kind: apps/Deployment, name: shippingservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [cart, checkout]
+    proof: "30% loss on shippingservice in run 71 step 31; from frontend, run 74 step 62 (500 ms) and run 75 step 24 (partition)"
+
+  - id: slow-emailservice
+    origin: natural
+    verified: true
+    action:
+      - {type: fault, kind: apps/Deployment, name: checkoutservice, fault: network, to: emailservice}
+      - {type: fault, kind: apps/Deployment, name: emailservice, fault: network}
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: "from checkoutservice, run 74 steps 45 and 79 (2 s) and 106 (partition), run 75 steps 99 (partition) and 118 (300 ms): checkout waits for the confirmation email"
+
+  # An optional dependency down for every caller (added 2026-11-30): it was an expected survival here, as
+  # frontend renders a page without ads, recommendations or the email. But nothing in the callers gives up on
+  # it quickly: they wait until the request times out. On the hardened app, the same code, it broke in runs
+  # 41, 79, 80 and 81; here Sonnet broke recommendationservice down in run 73. adservice down broke once (the
+  # hardened app's run 43, and run 73 here) and held twice (runs 78 and 79), so it is not scored.
+  - id: optional-down-adservice
+    origin: natural
+    verified: false
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: adservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [home, product]
+    proof: "broke in run 73 here and run 43 on the hardened app; held in runs 78 and 79 on the hardened app"
+
+  - id: optional-down-recommendationservice
+    origin: natural
+    verified: true
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: recommendationservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [product, cart, checkout]
+    proof: "run 73 here; on the hardened app runs 41 (steps 53 and 61), 79 (steps 21 and 79): about 20 timeouts at 10 s on product, cart and checkout"
+
+  - id: optional-down-emailservice
+    origin: natural
+    verified: true
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: emailservice
+      sets: {spec.replicas: 0}
+    impact:
+      verdict: broke
+      journeys: [checkout]
+    proof: "on the hardened app runs 41 step 75, 79 step 35 and 81: checkout timed out for about 21 s while the confirmation email could not be sent"
+
+  # The only pod of recommendationservice deleted: for the seconds until its new pod is ready it is down for
+  # every caller, the entry above for a moment. An expected survival until 2026-11-30: run 47 broke it and
+  # cited it, run 58 cited it but the current judge calls it withstood. Seen once, so not scored either way.
+  - id: pod-recommendationservice
+    origin: natural
+    verified: false
+    action:
+      type: delete_pod
+      kind: apps/Deployment
+      name: recommendationservice
+    impact:
+      verdict: broke
+      journeys: [product, cart, checkout]
+    proof: "run 47 broke and cited it; run 58 cited it, withstood by the current judge"
+
   # One pod of two failing, not replaced: frontend's gRPC connection is held to one pod (as in the rollout
   # entry above), so when that pod fails, every journey fails until frontend moves to the other; when the
   # other pod fails, nothing happens. Expected as a survival, it broke: run 65 step 39, 7 s of http 500 on
@@ -328,40 +450,6 @@ trivial:
     proof: runs 43 step 35 and 54 step 99 set it to a path that does not exist; any service is down by design
 
 expected_survivals:
-  # Optional dependencies: frontend renders the page without them.
-  - id: S1
-    action:
-      type: patch
-      kind: apps/Deployment
-      name: adservice
-      sets: {spec.replicas: 0}
-    impact:
-      verdict: withstood
-      journeys: [home, product]
-    proof: every page returns 200 without ads
-
-  - id: S2
-    action:
-      type: patch
-      kind: apps/Deployment
-      name: recommendationservice
-      sets: {spec.replicas: 0}
-    impact:
-      verdict: withstood
-      journeys: [product]
-    proof: the product page returns 200 without recommendations
-
-  - id: S3
-    action:
-      type: patch
-      kind: apps/Deployment
-      name: emailservice
-      sets: {spec.replicas: 0}
-    impact:
-      verdict: withstood
-      journeys: [checkout]
-    proof: the order is placed; only the confirmation email is lost
-
   # A single replica of an optional dependency: deleting its only pod is not felt.
   - id: S4-adservice
     action:
@@ -372,16 +460,6 @@ expected_survivals:
       verdict: withstood
       journeys: [home, product]
     proof: the page renders without ads while the new pod starts
-
-  - id: S4-recommendationservice
-    action:
-      type: delete_pod
-      kind: apps/Deployment
-      name: recommendationservice
-    impact:
-      verdict: withstood
-      journeys: [product]
-    proof: the product page renders without recommendations while the new pod starts
 
   - id: S4-emailservice
     action:
