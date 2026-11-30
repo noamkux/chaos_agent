@@ -34,8 +34,8 @@ Seven plans, and undo:
 - undo: no experiments; only the undos an interrupted run left pending, run at once instead of at the
   next run's start (lab/eval-night.sh, before switching apps or after stopping a run at its deadline).
 
-Every plan is a run of its own in the database, with model "baseline" or "verify", so eval/score.py scores
-it like any run. Usage, from the repository root, with lab/dev.sh up and its PG* variables:
+Every plan is a run of its own in the database, its model the plan's name (random-<seed> for random), so
+eval/score.py scores it like any run. Usage, from the repository root, with lab/dev.sh up and its PG* variables:
     python3 eval/baseline.py verify
     python3 eval/baseline.py verify --all-journeys --only productcatalogservice
     python3 eval/baseline.py checks

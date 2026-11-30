@@ -246,15 +246,30 @@ CITATION = re.compile(r"(?:\brun\s+(\d+)\W{0,3})?\bsteps?\s+(\d+(?:\s*(?:,\s*and
 
 def cited_steps(summary, run_id):
     """The steps of this run cited under confirmed weaknesses or known from earlier runs. A citation of
-    another run ("run 32 step 40") is left out: only this run's own experiments are scored."""
-    steps, section = set(), None
+    another run ("run 32 step 40") is left out: only this run's own experiments are scored. A table in
+    those sections with a Step column cites the numbers in that column, as "step 16" would in text."""
+    steps, section, step_column = set(), None, None
     for line in summary.splitlines():
         opened = section_of(line)
         if opened is not False:
-            section = opened
+            section, step_column = opened, None
             continue
         if section != "cited":
             continue
+        row = line.strip()
+        if not row.startswith("|"):
+            step_column = None
+        else:
+            cells = [cell.strip() for cell in row.strip("|").split("|")]
+            if step_column is None:
+                heads = [cell.lower() for cell in cells]
+                step_column = next((i for i, head in enumerate(heads) if head in ("step", "steps")), None)
+                if step_column is not None:
+                    continue
+            elif set(row) <= set("|-: "):
+                continue
+            elif step_column < len(cells):
+                steps.update(int(n) for n in re.findall(r"\d+", cells[step_column]))
         for run, numbers in CITATION.findall(line):
             if run and int(run) != run_id:
                 continue

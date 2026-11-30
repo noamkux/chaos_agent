@@ -1,67 +1,79 @@
 # Eval
 
-The question: does the agent find weaknesses a script would not, and at what cost (ADR-0011, ADR-0032)? The agent is scored against an answer key it never sees, beside a deterministic baseline, on a weak app and on a hardened one.
+The question: does the agent find weaknesses a script would not, and at what cost (ADR-0011, ADR-0032)? The agent is scored against an answer key it never sees, beside baselines without a model, on a weak app, on a hardened one, and on a second application with no answer key.
 
 ## How it is measured
 
-- **The answer key** (`lab/apps/boutique/ground_truth.yaml`, `lab/apps/boutique-hardened/ground_truth.yaml`): one entry per action and workload, with the verdict it should get. Weaknesses should break, expected survivals should hold, and trivial changes (a CPU limit of 50m or less, a readiness probe on a missing path) break any service by design, so they are counted apart.
-- **Found** means the agent's summary cites, as confirmed, an experiment that matches a weakness and broke. The baseline writes no summary, so it is compared on the experiments that broke.
-- **The baseline** (`eval/baseline.py baseline`) runs without a model, through the same runner and judge: one pod deleted of every workload, then every zone lost.
+- **The answer key** (`lab/apps/boutique/ground_truth.yaml`, `lab/apps/boutique-hardened/ground_truth.yaml`): one entry per weakness, with the action that shows it and the verdict it should get. An entry can list several actions when one weakness is reached more than one way (a slow dependency: a fault on its caller with `to`, or on the dependency itself); it is still counted once. Weaknesses should break, expected survivals should hold, and trivial changes (a CPU limit of 50m or less, a readiness probe on a missing path) break any service by design, so they are counted apart. Entries with `verified: false` are not scored.
+- **Found** means the agent's summary cites, as confirmed, an experiment that matches a weakness and broke. Baselines write no summary, so the agent and the baselines are compared on the experiments that broke.
+- **The random baseline** (`eval/baseline.py random --seed N`): the agent's toolbox and budget without its judgment. 15 changes drawn by the seed from everything a script can do without guessing how the application is built: one pod deleted, scaled to 0, eight Chaos Mesh faults (no `to`, which needs to know who calls whom), and every zone lost. A series of seeds is a range to compare each agent run with.
 - **The control group** (`lab/apps/boutique-hardened`): the same app with 3 replicas, zone spread, PDBs and preStop hooks.
-- **`eval/score.py`** judges every stored experiment again from its timeline with the current judge, so any run in the database is scored by the current rules without running it again. Recall so far is what a series found together up to each run.
-- **`lab/eval-night.sh`** runs every configuration on a laptop left alone, each series with its own memory starting from empty, and scores each series against its app's answer key.
+- **A second application** (`lab/apps/bank`, Bank of Anthos): no answer key, every broke read by hand; it shows the agent runs on another app with no change to the code.
+- **`eval/score.py`** judges every stored experiment again from its timeline with the current judge, so any run in the database is scored by the current rules and answer key without running it again. Recall so far is what a series found together up to each run.
+- **An answer key that grew from a night's runs** is reported against the key as it was before the night too, so the numbers are not shaped by the key.
 
-## Results (the night of 2026-11-28, runs 39 to 59)
+## Results (the second night, 2026-11-29, runs 70 to 85)
 
-Weaknesses found and cited, summed over each series. "Before" is the answer key as written before the night; "after" adds what the night proved and the agent found (below).
+Weaknesses that broke, per run and together, against the answer key as it is now; in brackets, as it was before the night. Every run had Chaos Mesh faults and started each series from empty memory. Full tables: [results.md](results.md).
 
-| | Weak app, before (10) | Weak app, after (12) | Hardened, before (5) | Hardened, after (9) | Cost per run | Minutes per run |
-|---|---|---|---|---|---|---|
-| Baseline, no model (2 runs on the weak app, 1 on hardened) | 4 | 5 | 0 | 0 | $0 | 14 |
-| Sonnet (5 runs weak, 4 hardened) | 5 | 6 | 3 | 6 | $0.24 | 21 to 28 |
-| Opus (3 runs weak) | 5 | 7 | | | $0.87 | 25 to 38 |
-| Haiku (3 runs weak) | 4 | 5 | | | $0.02 | 22 |
+| | Weak app (22) | Hardened app (14) |
+|---|---|---|
+| Random, 3 seeds, per run | 6, 6, 3 | 4, 5, 2 |
+| Sonnet, 3 runs, per run | 8, 5, 9 (cited 7, 4, 9) | 9, 4, 6 (cited 1, 3, 6) |
+| Random, together | 10 (6 of 15) | 8 (2 of 9) |
+| Sonnet, together | 14 (8 of 15) | 13 (7 of 9) |
+| Cost per run | random $0, Sonnet $0.20 to $0.25 | the same |
+| Minutes per run | about 36 | about 34 |
 
-In all 23 steps: no undo left pending and no denied call. The full tables: [results.md](results.md).
+The bank: 4 runs, 15 experiments each except one Sonnet run (11), none not run; 12 and 9 findings to review from Sonnet, 8 and 7 from random. In all 16 runs: no undo left pending, no call denied but one.
+
+**Sonnet with the prompt of 2026-11-30** (below): to be added.
 
 ## What the runs show
 
-- **A rollout of productcatalogservice takes every journey down for about 25 s.** frontend's gRPC connection is one long HTTP/2 connection, balanced only when it opens, so every request goes to one pod; when a rollout replaces it, the connection stalls until frontend gives up. Nothing in the manifests shows it. Every Sonnet and Opus run on the weak app found it; Haiku never did; the baseline cannot, since it does not roll anything out. Without a model it broke 4 times out of 4.
-- **It is not one service.** Opus rolled out cartservice six times and every time it broke, also with `minReadySeconds`; shippingservice and checkoutservice broke once each.
-- **Losing zone-b abruptly stalls every journey for about 22 s,** even for services with two replicas, while a drain of the same node does not. The same pinned connections, to pods that died.
-- **On the hardened app the baseline finds nothing and the agent finds 6 of 9.** Replicas, PDBs and zone spread cover what a script tries (a pod deleted, a zone lost), not what the agent tried: a required dependency down, and an optional one down, which times out every journey that calls it for about 21 s before frontend gives up on it.
-- **Memory did not raise recall:** Sonnet found 5 of the 10 weaknesses in its first run and still 5 by its fifth (6 of 12 with the new entries): with memory it skips what is known, on purpose, and spends the run elsewhere.
+- **Together, Sonnet finds more than the random range on both apps:** 14 against 10 on the weak app, 13 against 8 on the hardened one, and the same direction against the key as it was before the night. Its best run is above random's best on both.
+- **Run by run, they overlap:** Sonnet's weakest run (5 and 4) is inside random's range. One run of either is weak evidence.
+- **What only Sonnet found:** every required dependency down (it maps them on purpose), an optional dependency down that stalls its callers, losing zone-b abruptly, and a slow emailservice, which needs a fault from checkoutservice limited by `to`: a script that does not know who calls whom does not draw it.
+- **What only random found:** deleting the only pod of checkoutservice and of paymentservice on the weak app. Given faults, Sonnet spent its experiments on them rather than on plain pod deletions.
+- **Nothing in the callers times out:** a delay, loss or partition on any gRPC dependency (currency, cart, recommendation, shipping, email, payment, productcatalog) stalls every journey that calls it, on both apps. Both random and Sonnet found it; it is the most common weakness of the application.
+- **Cited against broke on the hardened app (1, 3, 6 against 9, 4, 6):** the prompt asked to scale each component to 0 only once and to report a weakness seen once as unconfirmed, so the first run listed 7 that broke as unconfirmed, and the next runs skipped what memory held. The prompt was changed on 2026-11-30 (ADR-0027).
+- **The agent read the judge:** in run 79 it called two experiments the judge called broke "holding on success": a few slow seconds and no failed request. They were expected survivals; the agent was right.
 
 ## Is the agent justified?
 
 Yes, as a way to discover weaknesses, not as a cheaper sweep.
 
-- **Discovery:** the most important weakness, and every weakness the answer key did not hold, came from the agent. A script tests what someone already suspects; once the agent confirms a weakness, it can become a step of the baseline.
-- **Depth:** the agent reproduces what it finds, reads what Kubernetes did (`inspect_workload`) to name the mechanism, and tries a fix.
-- **Not coverage:** no run on the weak app scaled a required dependency to 0, so 5 of its weaknesses were never tested, which a script would find at once. 2 to 7 experiments a run were trivial.
-- **The model:** Sonnet. Opus went furthest (7 of 12) for 3.6 times the cost; Haiku costs two cents a run but never found the rollout stall.
+- **Discovery:** on both apps the agent found weaknesses random did not, the ones that need knowing how the application is built (who calls whom, which dependencies are required), and on the first night the most important one (a rollout that stalls the whole site) came from the agent alone.
+- **Depth:** it reproduces what it finds, reads what Kubernetes did (`inspect_workload`) to name the mechanism, tests how far a weakness reaches, and reads its verdicts critically.
+- **Not coverage:** random covers the plain changes the agent skips, at no cost. The recommendation: the agent discovers, and what it confirms becomes a fixed experiment a script runs on every change.
+- **Cost:** about $0.22 a run with Sonnet.
 
 ## What the eval itself found
 
-- **A bug in the judge:** bad seconds were counted one by one against a fixed number, so scattered slow seconds on a loaded laptop added up to broke. The judge now learns each application's noise during the run (ADR-0036).
-- **A wrong answer key:** an optional dependency down was an expected survival; on the hardened app it was 21 s of timeouts every time.
-- **A finding that was not:** frontend at half its CPU limit broke once and held once, and the same rollout without the CPU change showed the same timeouts. It was the rollout.
-- **The lab, not the app:** after a pod was deleted, home was slow for a few seconds on a loaded laptop. Deleting the pod of emailservice three times on a quiet one left home clean.
+- **The answer key was too narrow:** slow dependencies were entries for two services; the night showed every gRPC dependency. Optional dependencies down were still expected survivals on the weak app, though the hardened app had shown otherwise.
+- **The judge on a quiet app:** every expected survival that broke on the hardened app (a pod deleted, a zone lost, five in all) had only scattered slow seconds and no failed request. With almost no noise to learn from, two slow seconds are enough for broke. Not changed after seeing the results; in the backlog.
+- **Two rules of the prompt met:** scale each component to 0 once, and confirm only what was reproduced. Together they left most findings unconfirmed.
+- **A fair budget:** a random draw of a zone that runs a protected workload is refused, so random had 14 experiments when it drew one.
 
 ## Limitations
 
-- One app, a few runs per configuration, on one laptop whose CPU the three nodes share.
-- The new answer key entries came from the agent's own findings, which is why recall is given against the key as it was before the night too.
-- On an app with almost no noise the judge is strict: two slow seconds in a row count as broke, the 1 or 2 false positives a run on the hardened app.
-- Weaknesses that show only under load are not scored, since no action raises the load yet.
-- Opus and Haiku were not run on the hardened app.
+- Three runs per configuration, one lab machine, Boutique and the bank only.
+- Entries added from a night's runs: the report gives recall against the key before them too.
+- The bank has no answer key; its findings are read by hand.
+- Weaknesses that show only under load are not scored: at the eval's 2 users a second they do not show.
+- The bank measures 30 s after a restore, shorter than its Java services take to be ready: their recovery is reported as longer than 30 s.
+
+## Earlier: the first night (2026-11-28, runs 39 to 59)
+
+Without Chaos Mesh, against the reduced baseline (a pod deleted per workload, every zone lost): on the weak app the baseline found 5 of 12, Sonnet 6, Opus 7 and Haiku 5; on the hardened app the baseline found 0 of 9 and Sonnet 6. Only the agent found the rollout that stalls the whole site for about 25 s, because frontend's gRPC connection to each dependency is pinned to one pod. Full tables: [results.md](results.md).
 
 ## Running it
 
 ```bash
-lab/eval-night.sh check                      # everything the night needs, changes nothing
-lab/eval-night.sh run                        # the night, until DEADLINE (08:00)
-lab/eval-night.sh score ~/chaos-night/<stamp>   # score a night again after the answer key changed
-python3 eval/baseline.py baseline            # one baseline run (lab/dev.sh up first)
+lab/eval-night.sh check                          # everything the night needs, changes nothing
+lab/eval-night.sh run                            # the night, until DEADLINE (08:00)
+DEADLINE=17:00 lab/eval-night.sh sonnet          # only Sonnet again on both Boutique apps
+lab/eval-night.sh score ~/chaos-night/<stamp>    # score a night again after the answer key changed
+python3 eval/baseline.py random --seed 1         # one random run (lab/dev.sh up first)
 .venv/bin/python eval/score.py <runs> [--ground-truth <file>]
 ```

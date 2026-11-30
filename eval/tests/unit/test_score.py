@@ -244,3 +244,12 @@ def test_an_entry_with_alternative_actions_matches_any_and_counts_once(truth):
     rows = [experiment(1, on_caller, "broke", cart=True), experiment(2, on_dependency, "broke", cart=True)]
     s = score.score_run(run(model="random-1"), rows, 0, with_slow, set())
     assert s["weaknesses"] == 4 and s["found_broke"] == ["slow-db"] and s["unknown"] == []
+
+
+def test_a_table_with_a_step_column_under_confirmed_cites_its_steps():
+    summary = ("### Confirmed weaknesses\n"
+               "| Component scaled to 0 | Step | Journeys |\n|---|---|---|\n"
+               "| api | 16 | home |\n| db-proxy | 23, 31 | cart, checkout of 40 users |\n\n"
+               "- slow db, steps 54 and 96\n"
+               "### Unconfirmed weaknesses\n| Component | Step |\n|---|---|\n| ads | 67 |\n")
+    assert score.cited_steps(summary, run_id=7) == {16, 23, 31, 54, 96}
