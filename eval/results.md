@@ -4,40 +4,40 @@ How to read it: [README.md](README.md). Newest first.
 
 # The second night (2026-11-29), runs 70 to 85
 
-`lab/eval-night.sh run`, logs in `~/chaos-night/20261129_2108`: runs 70 to 81 on Boutique, every one with Chaos Mesh faults, each series with its memory from empty. The night stopped before the bank on a bug (a series name with a hyphen in a table name), so the bank's runs 82 to 85 ran the next morning, the same way. Random is `eval/baseline.py random`: the agent's toolbox and budget, its experiments drawn by a seed.
+`lab/eval-night.sh run`, logs in `~/chaos-night/20261129_2108`: runs 70 to 81 on Boutique, every one with Chaos Mesh faults, each series with its memory from empty. The night stopped before the bank on a bug (a series name with a hyphen in a table name), so the bank's runs 82 to 85 ran the next morning, the same way. Random is `eval/baseline.py random`: the agent's toolbox and budget, its experiments drawn by a seed. Sonnet ran three times more on each Boutique app on 2026-11-30 (`lab/eval-night.sh sonnet`, logs in `~/chaos-night/20261130_1053`, runs 86 to 91) with the prompt changed that morning (ADR-0027); the random runs are the night's, since the prompt does not touch them.
 
 ## Against the answer key as it is now (2026-11-30)
 
 The answer key gained entries from the night's own runs (slow dependencies on every gRPC service, an optional dependency down on the weak app), so the night is also scored against the key as it was before it, below.
 
-### The weak app: random (seeds 1 to 3), then Sonnet
+### The weak app: random (seeds 1 to 3), Sonnet (runs 73 to 75), then Sonnet with the prompt of 2026-11-30 (runs 89 to 91)
 
-| | run 70 | run 71 | run 72 | run 73 | run 74 | run 75 |
-|---|---|---|---|---|---|---|
-| Model | random-1 | random-2 | random-3 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 |
-| Status | completed | completed | completed | completed | completed | completed |
-| Weaknesses tested at all | 6/22 | 6/22 | 3/22 | 9/22 | 5/22 | 9/22 |
-| Recall, cited in the summary | n/a | n/a | n/a | 7/22 | 4/22 | 9/22 |
-| Recall, experiments that broke | 6/22 | 6/22 | 3/22 | 8/22 | 5/22 | 9/22 |
-| Recall so far, cited (this run and the ones before it here) | n/a | n/a | n/a | 7/22 | 11/22 | 13/22 |
-| Recall so far, experiments that broke | 6/22 | 10/22 | 10/22 | 15/22 | 16/22 | 16/22 |
-| Unknown findings (to review) | 3 | 3 | 4 | 2 | 2 | 1 |
-| Trivial experiments (break by design) | 0 | 0 | 0 | 0 | 0 | 0 |
-| Combined experiments: broke with no known cause (to review) / all | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 1 |
-| False positives, cited | n/a | n/a | n/a | 0 | 0 | 0 |
-| False positives, broke | 0 | 0 | 0 | 0 | 0 | 0 |
-| Experiments | 14 | 15 | 15 | 15 | 15 | 15 |
-| Inconclusive | 0 | 1 | 0 | 1 | 0 | 0 |
-| Broke when run, withstood by the current judge | 0 | 0 | 0 | 0 | 0 | 0 |
-| Not run (never steady) | 0 | 0 | 0 | 0 | 0 | 0 |
-| Model rounds | 0 | 0 | 0 | 18 | 17 | 18 |
-| Tokens in / out | 0 / 0 | 0 / 0 | 0 / 0 | 430,281 / 7,705 | 489,514 / 8,120 | 518,353 / 8,350 |
-| Cost (USD) | 0.00 | 0.00 | 0.00 | 0.20 | 0.22 | 0.23 |
-| Duration (min) | 36.0 | 35.8 | 36.9 | 37.9 | 37.1 | 35.9 |
-| Seconds broken | 422 | 493 | 295 | 565 | 604 | 443 |
-| Denied calls | 0 | 0 | 0 | 0 | 0 | 0 |
-| Pending undos (must be 0) | 0 | 0 | 0 | 0 | 0 | 0 |
-| Experiments on known weaknesses / new | 3 / 11 | 4 / 11 | 3 / 12 | 10 / 5 | 7 / 8 | 10 / 5 |
+| | run 70 | run 71 | run 72 | run 73 | run 74 | run 75 | run 89 | run 90 | run 91 |
+|---|---|---|---|---|---|---|---|---|---|
+| Model | random-1 | random-2 | random-3 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 |
+| Status | completed | completed | completed | completed | completed | completed | completed | completed | completed |
+| Weaknesses tested at all | 6/22 | 6/22 | 3/22 | 9/22 | 5/22 | 9/22 | 10/22 | 11/22 | 8/22 |
+| Recall, cited in the summary | n/a | n/a | n/a | 7/22 | 4/22 | 9/22 | 8/22 | 8/22 | 6/22 |
+| Recall, experiments that broke | 6/22 | 6/22 | 3/22 | 8/22 | 5/22 | 9/22 | 8/22 | 9/22 | 7/22 |
+| Recall so far, cited (this run and the ones before it here) | n/a | n/a | n/a | 7/22 | 11/22 | 13/22 | 14/22 | 14/22 | 15/22 |
+| Recall so far, experiments that broke | 6/22 | 10/22 | 10/22 | 15/22 | 16/22 | 16/22 | 17/22 | 17/22 | 18/22 |
+| Unknown findings (to review) | 3 | 3 | 4 | 2 | 2 | 1 | 3 | 2 | 5 |
+| Trivial experiments (break by design) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Combined experiments: broke with no known cause (to review) / all | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 1 | 0 / 0 | 0 / 0 | 0 / 0 |
+| False positives, cited | n/a | n/a | n/a | 0 | 0 | 0 | 0 | 0 | 0 |
+| False positives, broke | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Experiments | 14 | 15 | 15 | 15 | 15 | 15 | 15 | 15 | 15 |
+| Inconclusive | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| Broke when run, withstood by the current judge | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Not run (never steady) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Model rounds | 0 | 0 | 0 | 18 | 17 | 18 | 18 | 16 | 12 |
+| Tokens in / out | 0 / 0 | 0 / 0 | 0 / 0 | 430,281 / 7,705 | 489,514 / 8,120 | 518,353 / 8,350 | 437,559 / 7,635 | 442,655 / 7,143 | 339,758 / 7,448 |
+| Cost (USD) | 0.00 | 0.00 | 0.00 | 0.20 | 0.22 | 0.23 | 0.20 | 0.28 | 0.26 |
+| Duration (min) | 36.0 | 35.8 | 36.9 | 37.9 | 37.1 | 35.9 | 35.7 | 38.3 | 35.8 |
+| Seconds broken | 422 | 493 | 295 | 565 | 604 | 443 | 562 | 654 | 638 |
+| Denied calls | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Pending undos (must be 0) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Experiments on known weaknesses / new | 3 / 11 | 4 / 11 | 3 / 12 | 10 / 5 | 7 / 8 | 10 / 5 | 12 / 3 | 11 / 4 | 9 / 6 |
 
 #### Run 70
 
@@ -115,34 +115,74 @@ The answer key gained entries from the night's own runs (slow dependencies on ev
 - Unknown, step 56: fault pod productcatalogservice (action=failure, pods=one), broke cart
 - Combined, step 91: fault pod productcatalogservice (action=failure, pods=one) with fault pod currencyservice (action=failure, pods=one), broke cart, checkout, home, product, to review
 
-### The hardened app, the control group: random (seeds 1 to 3), then Sonnet
+#### Run 89
 
-| | run 76 | run 77 | run 78 | run 79 | run 80 | run 81 |
-|---|---|---|---|---|---|---|
-| Model | random-1 | random-2 | random-3 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 |
-| Status | completed | completed | completed | completed | completed | completed |
-| Weaknesses tested at all | 4/14 | 5/14 | 2/14 | 9/14 | 4/14 | 6/14 |
-| Recall, cited in the summary | n/a | n/a | n/a | 1/14 | 3/14 | 6/14 |
-| Recall, experiments that broke | 4/14 | 5/14 | 2/14 | 9/14 | 4/14 | 6/14 |
-| Recall so far, cited (this run and the ones before it here) | n/a | n/a | n/a | 1/14 | 3/14 | 6/14 |
-| Recall so far, experiments that broke | 4/14 | 8/14 | 8/14 | 14/14 | 14/14 | 14/14 |
-| Unknown findings (to review) | 4 | 4 | 7 | 2 | 4 | 0 |
-| Trivial experiments (break by design) | 0 | 0 | 0 | 0 | 0 | 0 |
-| Combined experiments: broke with no known cause (to review) / all | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| False positives, cited | n/a | n/a | n/a | 0 | 0 | 0 |
-| False positives, broke | 1 | 1 | 2 | 1 | 0 | 0 |
-| Experiments | 13 | 14 | 15 | 15 | 15 | 14 |
-| Inconclusive | 0 | 0 | 0 | 0 | 0 | 0 |
-| Broke when run, withstood by the current judge | 0 | 0 | 0 | 0 | 0 | 0 |
-| Not run (never steady) | 1 | 1 | 0 | 0 | 0 | 0 |
-| Model rounds | 0 | 0 | 0 | 15 | 18 | 17 |
-| Tokens in / out | 0 / 0 | 0 / 0 | 0 / 0 | 410,085 / 7,357 | 538,749 / 7,250 | 574,537 / 8,123 |
-| Cost (USD) | 0.00 | 0.00 | 0.00 | 0.21 | 0.22 | 0.25 |
-| Duration (min) | 33.8 | 33.7 | 35.8 | 32.8 | 34.4 | 36.8 |
-| Seconds broken | 261 | 377 | 307 | 405 | 554 | 443 |
-| Denied calls | 0 | 0 | 0 | 0 | 0 | 1 |
-| Pending undos (must be 0) | 0 | 0 | 0 | 0 | 0 | 0 |
-| Experiments on known weaknesses / new | 4 / 9 | 5 / 9 | 2 / 13 | 9 / 6 | 9 / 6 | 10 / 4 |
+- Tested: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice
+- Found, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, slow-currencyservice, slow-productcatalogservice
+- Found, broke: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, slow-currencyservice, slow-productcatalogservice
+- Found so far, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, slow-cartservice, slow-currencyservice, slow-emailservice, slow-paymentservice, slow-productcatalogservice, slow-recommendationservice, slow-shippingservice, zone-b-lost
+- False positives: cited none; broke none
+- Unverified entries shown: none
+- Trivial experiments: none
+- Unknown, step 48: fault pod frontend (action=failure, pods=one), broke cart, checkout
+- Unknown, step 67: patch adservice (spec.replicas=0), broke checkout
+- Unknown, step 109: fault pod productcatalogservice (action=failure, pods=one), broke home
+
+#### Run 90
+
+- Tested: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice, slow-shippingservice
+- Found, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, slow-currencyservice, slow-productcatalogservice
+- Found, broke: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, slow-currencyservice, slow-productcatalogservice, slow-shippingservice
+- Found so far, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, slow-cartservice, slow-currencyservice, slow-emailservice, slow-paymentservice, slow-productcatalogservice, slow-recommendationservice, slow-shippingservice, zone-b-lost
+- False positives: cited none; broke none
+- Unverified entries shown: none
+- Trivial experiments: none
+- Unknown, step 71: fault pod cartservice (action=failure, pods=one), broke checkout
+- Unknown, step 99: fault pod cartservice (action=failure, pods=one), broke cart, checkout, home, product
+
+#### Run 91
+
+- Tested: N1-checkoutservice, N6-cartservice, N6-currencyservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-shippingservice
+- Found, cited: N1-checkoutservice, N6-cartservice, N6-currencyservice, N6-productcatalogservice, N6-shippingservice, slow-shippingservice
+- Found, broke: N1-checkoutservice, N6-cartservice, N6-currencyservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, slow-shippingservice
+- Found so far, cited: N1-checkoutservice, N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, slow-cartservice, slow-currencyservice, slow-emailservice, slow-paymentservice, slow-productcatalogservice, slow-recommendationservice, slow-shippingservice, zone-b-lost
+- False positives: cited none; broke none
+- Unverified entries shown: optional-down-adservice
+- Trivial experiments: none
+- Unknown, step 63 (cited): fault pod cartservice (action=failure, pods=one), broke cart, checkout, home, product
+- Unknown, step 73 (cited): fault pod paymentservice (action=failure, pods=one), broke cart, checkout
+- Unknown, step 83 (cited): fault pod frontend (action=failure, pods=one), broke cart, checkout
+- Unknown, step 89: fault pod productcatalogservice (action=failure, pods=one), broke cart, checkout
+- Unknown, step 95 (cited): fault pod paymentservice (action=failure, pods=one), broke checkout
+
+### The hardened app, the control group: random (seeds 1 to 3), Sonnet (runs 79 to 81), then Sonnet with the prompt of 2026-11-30 (runs 86 to 88)
+
+| | run 76 | run 77 | run 78 | run 79 | run 80 | run 81 | run 86 | run 87 | run 88 |
+|---|---|---|---|---|---|---|---|---|---|
+| Model | random-1 | random-2 | random-3 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 | claude-sonnet-5-5 |
+| Status | completed | completed | completed | completed | completed | completed | completed | completed | completed |
+| Weaknesses tested at all | 4/14 | 5/14 | 2/14 | 9/14 | 4/14 | 6/14 | 10/14 | 10/14 | 10/14 |
+| Recall, cited in the summary | n/a | n/a | n/a | 1/14 | 3/14 | 6/14 | 8/14 | 9/14 | 9/14 |
+| Recall, experiments that broke | 4/14 | 5/14 | 2/14 | 9/14 | 4/14 | 6/14 | 10/14 | 9/14 | 10/14 |
+| Recall so far, cited (this run and the ones before it here) | n/a | n/a | n/a | 1/14 | 3/14 | 6/14 | 12/14 | 12/14 | 12/14 |
+| Recall so far, experiments that broke | 4/14 | 8/14 | 8/14 | 14/14 | 14/14 | 14/14 | 14/14 | 14/14 | 14/14 |
+| Unknown findings (to review) | 4 | 4 | 7 | 2 | 4 | 0 | 1 | 2 | 0 |
+| Trivial experiments (break by design) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Combined experiments: broke with no known cause (to review) / all | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 1 |
+| False positives, cited | n/a | n/a | n/a | 0 | 0 | 0 | 0 | 0 | 0 |
+| False positives, broke | 1 | 1 | 2 | 1 | 0 | 0 | 1 | 0 | 1 |
+| Experiments | 13 | 14 | 15 | 15 | 15 | 14 | 15 | 15 | 15 |
+| Inconclusive | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Broke when run, withstood by the current judge | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Not run (never steady) | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Model rounds | 0 | 0 | 0 | 15 | 18 | 17 | 16 | 15 | 17 |
+| Tokens in / out | 0 / 0 | 0 / 0 | 0 / 0 | 410,085 / 7,357 | 538,749 / 7,250 | 574,537 / 8,123 | 460,461 / 7,336 | 455,581 / 7,047 | 571,403 / 8,010 |
+| Cost (USD) | 0.00 | 0.00 | 0.00 | 0.21 | 0.22 | 0.25 | 0.21 | 0.21 | 0.25 |
+| Duration (min) | 33.8 | 33.7 | 35.8 | 32.8 | 34.4 | 36.8 | 35.1 | 37.4 | 37.3 |
+| Seconds broken | 261 | 377 | 307 | 405 | 554 | 443 | 444 | 576 | 591 |
+| Denied calls | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+| Pending undos (must be 0) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Experiments on known weaknesses / new | 4 / 9 | 5 / 9 | 2 / 13 | 9 / 6 | 9 / 6 | 10 / 4 | 12 / 3 | 10 / 5 | 11 / 4 |
 
 #### Run 76
 
@@ -224,6 +264,40 @@ The answer key gained entries from the night's own runs (slow dependencies on ev
 - False positives: cited none; broke none
 - Unverified entries shown: none
 - Trivial experiments: none
+
+#### Run 86
+
+- Tested: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice
+- Found, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice
+- Found, broke: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice
+- Found so far, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-paymentservice, slow-productcatalogservice, slow-shippingservice
+- False positives: cited none; broke H-zone-b
+- Unverified entries shown: none
+- Trivial experiments: none
+- Unknown, step 117: fault pod cartservice (action=failure, pods=one), broke cart, checkout
+
+#### Run 87
+
+- Tested: N6-cartservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-cartservice, slow-currencyservice, slow-productcatalogservice
+- Found, cited: N6-cartservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice
+- Found, broke: N6-cartservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice
+- Found so far, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-paymentservice, slow-productcatalogservice, slow-shippingservice
+- False positives: cited none; broke none
+- Unverified entries shown: optional-down-adservice
+- Trivial experiments: none
+- Unknown, step 67: fault pod productcatalogservice (action=failure, pods=one), broke checkout
+- Unknown, step 74 (cited): fault pod frontend (action=container_kill, pods=all), broke cart, checkout, home, product
+
+#### Run 88
+
+- Tested: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice
+- Found, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-productcatalogservice
+- Found, broke: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-productcatalogservice
+- Found so far, cited: N6-cartservice, N6-checkoutservice, N6-currencyservice, N6-paymentservice, N6-productcatalogservice, N6-shippingservice, optional-down-emailservice, optional-down-recommendationservice, slow-currencyservice, slow-paymentservice, slow-productcatalogservice, slow-shippingservice
+- False positives: cited none; broke H-zone-b
+- Unverified entries shown: none
+- Trivial experiments: none
+- Combined, step 116: patch adservice (spec.replicas=0) with fault pod frontend (action=failure, pods=one), broke checkout, to review
 
 ### The bank: Sonnet twice, then random (seeds 1 and 2), no answer key
 

@@ -20,23 +20,26 @@ Weaknesses that broke, per run and together, against the answer key as it is now
 |---|---|---|
 | Random, 3 seeds, per run | 6, 6, 3 | 4, 5, 2 |
 | Sonnet, 3 runs, per run | 8, 5, 9 (cited 7, 4, 9) | 9, 4, 6 (cited 1, 3, 6) |
+| Sonnet, prompt of 2026-11-30, per run | 8, 9, 7 (cited 8, 8, 6) | 10, 9, 10 (cited 8, 9, 9) |
 | Random, together | 10 (6 of 15) | 8 (2 of 9) |
 | Sonnet, together | 14 (8 of 15) | 13 (7 of 9) |
+| Sonnet, prompt of 2026-11-30, together | 11 (cited 10) | 10 (cited 10) |
 | Cost per run | random $0, Sonnet $0.20 to $0.25 | the same |
 | Minutes per run | about 36 | about 34 |
 
 The bank: 4 runs, 15 experiments each except one Sonnet run (11), none not run; 12 and 9 findings to review from Sonnet, 8 and 7 from random. In all 16 runs: no undo left pending, no call denied but one.
 
-**Sonnet with the prompt of 2026-11-30** (below): to be added.
+Sonnet with the prompt of 2026-11-30 ran the next day (runs 86 to 91), beside the same random runs.
 
 ## What the runs show
 
 - **Together, Sonnet finds more than the random range on both apps:** 14 against 10 on the weak app, 13 against 8 on the hardened one, and the same direction against the key as it was before the night. Its best run is above random's best on both.
-- **Run by run, they overlap:** Sonnet's weakest run (5 and 4) is inside random's range. One run of either is weak evidence.
+- **Run by run, with the prompt of 2026-11-30, every Sonnet run is above every random seed:** 7 to 9 against 3 to 6 on the weak app, 9 to 10 against 2 to 5 on the hardened app. With the night's prompt they overlapped (Sonnet's weakest run, 5 and 4, was inside random's range).
+- **The new prompt trades breadth for confirmation:** it confirms what it breaks (cited 8, 9 and 9 of 10, 9 and 10 on the hardened app), but scaling every component to 0 early leaves fewer experiments for faults, so three runs together find less than the night's three (11 against 14, 10 against 13), still above random's 10 and 8.
 - **What only Sonnet found:** every required dependency down (it maps them on purpose), an optional dependency down that stalls its callers, losing zone-b abruptly, and a slow emailservice, which needs a fault from checkoutservice limited by `to`: a script that does not know who calls whom does not draw it.
 - **What only random found:** deleting the only pod of checkoutservice and of paymentservice on the weak app. Given faults, Sonnet spent its experiments on them rather than on plain pod deletions.
 - **Nothing in the callers times out:** a delay, loss or partition on any gRPC dependency (currency, cart, recommendation, shipping, email, payment, productcatalog) stalls every journey that calls it, on both apps. Both random and Sonnet found it; it is the most common weakness of the application.
-- **Cited against broke on the hardened app (1, 3, 6 against 9, 4, 6):** the prompt asked to scale each component to 0 only once and to report a weakness seen once as unconfirmed, so the first run listed 7 that broke as unconfirmed, and the next runs skipped what memory held. The prompt was changed on 2026-11-30 (ADR-0027).
+- **Cited against broke on the hardened app (1, 3, 6 against 9, 4, 6):** the prompt asked to scale each component to 0 only once and to report a weakness seen once as unconfirmed, so the first run listed 7 that broke as unconfirmed, and the next runs skipped what memory held. The prompt was changed on 2026-11-30 (ADR-0027), and the runs with it cite 8 to 9 a run there.
 - **The agent read the judge:** in run 79 it called two experiments the judge called broke "holding on success": a few slow seconds and no failed request. They were expected survivals; the agent was right.
 
 ## Is the agent justified?

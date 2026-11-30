@@ -75,7 +75,7 @@ Every experiment is stored as a chunk built by code from its data, so the model 
 
 ## Eval (`eval/`)
 
-The agent is scored against the ground truth beside a random baseline with its own toolbox and budget (the same faults and changes, 15 of them drawn by a seed, without its judgment), on the weak and the hardened app, and runs on Bank of Anthos with no change to the code. On the second night, together, Sonnet broke 14 of 22 weaknesses on the weak app against 10 for three random seeds, and 13 of 14 against 8 on the hardened app, at about $0.22 a run; run by run the ranges overlap. `score.py` judges every stored experiment again with the current judge and answer key. Results and how to read them: [`eval/README.md`](eval/README.md) and [`eval/results.md`](eval/results.md).
+The agent is scored against the ground truth beside a random baseline with its own toolbox and budget (the same faults and changes, 15 of them drawn by a seed, without its judgment), on the weak and the hardened app, and runs on Bank of Anthos with no change to the code. With the prompt of 2026-11-30, every Sonnet run broke more weaknesses than every random seed: 7 to 9 of 22 against 3 to 6 on the weak app, 9 to 10 of 14 against 2 to 5 on the hardened app, at about $0.23 a run. `score.py` judges every stored experiment again with the current judge and answer key. Results and how to read them: [`eval/README.md`](eval/README.md) and [`eval/results.md`](eval/results.md).
 
 ## CI (`.github/workflows/ci.yaml`)
 
