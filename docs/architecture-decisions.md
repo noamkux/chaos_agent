@@ -423,7 +423,7 @@ The model can work at every level: at observe it reasons over the facts; at disr
 
 ## ADR-0010: The orchestrator calls every MCP tool; the model's only tool is run_experiment
 
-**Status:** Accepted, 2026-11-26 (to be changed by ADR-0038: read-only observe tools passed through to the model)
+**Status:** Accepted, 2026-11-26; changed by ADR-0033 (`search_knowledge`, the model's memory) and ADR-0038 (read-only observe tools passed through to the model): the model has three tools, and every tool that changes the cluster stays behind `run_experiment`
 **Related:** ADR-0011 (deterministic or agent), ADR-0015 (generic disrupt tools), ADR-0007 (the loop), ADR-0038 (inspect_workload)
 
 ### Context

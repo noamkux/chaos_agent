@@ -19,16 +19,127 @@ It is built to work on any application on any cluster: everything specific to an
 
 ## Running it
 
+The agent runs the same way everywhere: the chart is installed once, and every run is a Job made from the chart's suspended CronJob. The lab only adds a cluster, two applications and scripts around those same steps.
+
+### In the lab
+
+**On a laptop.** Needs Docker, kind, kubectl, Helm, jq and kind's inotify limits ([lab/README.md](lab/README.md)).
+
 ```bash
-lab/up.sh                                  # the kind cluster, the apps, Prometheus, Grafana, Chaos Mesh and the chart
-lab/run-agent.sh                           # one run, as a Job from the chart's CronJob (Sonnet by default)
-MODEL=claude-haiku-5-5 lab/run-agent.sh    # a cheaper run
-lab/watch-run.sh                           # follow a run in the terminal
-kubectl -n monitoring port-forward svc/grafana 3000:80   # or follow it on the dashboard
-lab/eval-night.sh check && lab/eval-night.sh run         # the whole eval, unattended
+lab/up.sh                                  # the kind cluster, both apps, Prometheus, Grafana, Chaos Mesh and the chart
+lab/health-check.sh boutique               # every replica ready before a run
+lab/run-agent.sh                           # one run on Online Boutique, as a Job from the chart's CronJob
+APP=bank lab/run-agent.sh                  # one run on Bank of Anthos
+MODEL=claude-haiku-5-5 lab/run-agent.sh    # a cheaper model
+lab/watch-run.sh                           # follow the latest run in the terminal, step by step
+kubectl -n monitoring port-forward svc/grafana 3000:80   # the dashboard on http://localhost:3000
 ```
 
-The API key is asked for once with `read -s` and kept in a Secret; it never appears on a command line.
+`run-agent.sh` asks for the Anthropic API key once, with `read -s`, and keeps it in a Secret; it never appears on a command line. It updates the inputs ConfigMap from `lab/apps/<app>/roe.yaml` and `target.yaml`, then creates the Job and follows its logs.
+
+**On EC2** (`infra/lab-ec2`): the same lab on one machine, driven from the laptop. The first time:
+
+```bash
+terraform -chdir=infra/lab-ec2 init
+terraform -chdir=infra/lab-ec2 apply       # the instance, its VPC, and an SSH key in ~/.ssh/chaos-lab.pem
+lab/remote.sh shell                        # opens SSH for this laptop's address, then connects
+# on the instance, once user-data is done (/var/lib/chaos-lab-ready exists):
+git clone https://github.com/noamkux/chaos_agent ~/chaos_agent
+cd ~/chaos_agent && lab/up.sh
+```
+
+Then, for every session:
+
+```bash
+lab/remote.sh start                        # start the instance and wait for every kind node
+lab/remote.sh status                       # is it running the code on origin/main?
+lab/remote.sh sync                         # if not: git pull there, rebuild only what changed
+lab/remote.sh grafana                      # the dashboard on http://localhost:3000 (prints the admin password)
+lab/remote.sh shell                        # then, on the instance: cd ~/chaos_agent && lab/run-agent.sh
+lab/remote.sh dump                         # copy the database (runs and memory) to ~/chaos-dumps
+lab/remote.sh stop                         # stop the instance; the disk stays
+```
+
+`shell` forwards port 3000 too, so with `grafana` already running it warns that the port is in use and connects anyway.
+
+The eval: [eval/README.md](eval/README.md).
+
+### On your own cluster
+
+**Before you start:**
+- Kubernetes 1.30 or later (the chart enforces its denylist with a ValidatingAdmissionPolicy), Helm, and a default StorageClass for Postgres (1 Gi).
+- The namespace of the application under test exists: the chart creates its RBAC there.
+- For faults only: Chaos Mesh, installed on its own. If it runs with `enableFilterNamespace`, annotate the application's namespace with `chaos-mesh.org/inject=enabled`.
+- An Anthropic API key.
+
+**1. The images.** Build both and push them to a registry the cluster pulls from. CI also publishes the MCP image as `ghcr.io/noamkux/chaos-agent-mcp:sha-<commit>`, with its SBOM and provenance.
+
+```bash
+docker build -t <registry>/chaos-agent-mcp:<tag> servers/mcp
+docker build -t <registry>/chaos-agent-orchestrator:<tag> orchestrator
+docker push <registry>/chaos-agent-mcp:<tag>
+docker push <registry>/chaos-agent-orchestrator:<tag>
+```
+
+**2. The API key,** in a Secret made outside the chart, so it is never in the values or in Helm's history:
+
+```bash
+kubectl create namespace chaos-system
+read -rsp "Anthropic API key: " key; echo
+printf '%s' "$key" | kubectl -n chaos-system create secret generic chaos-agent-anthropic --from-file=api-key=/dev/stdin
+unset key
+```
+
+**3. The inputs.** Write `target.yaml` (the application team) and `roe.yaml` (security or operations); `lab/apps/boutique/` has a commented example of each. Apply them again after every change: the next run reads them.
+
+```bash
+kubectl -n chaos-system create configmap shop-inputs --from-file=roe.yaml --from-file=target.yaml \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+**4. The values,** for an application in namespace `shop`:
+
+```yaml
+mcp:
+  image:
+    repository: <registry>/chaos-agent-mcp
+    tag: <tag>
+  allowedNamespaces: [shop]
+  levels:
+    observe:
+      enabled: true
+    disrupt:
+      enabled: true
+      faults: true          # only with Chaos Mesh in the cluster
+      # nodeActions: none   # the default; scope_only or whole_node for node and zone failures
+orchestrator:
+  enabled: true
+  image:
+    repository: <registry>/chaos-agent-orchestrator
+    tag: <tag>
+  namespace: shop
+  inputsConfigMap: shop-inputs
+  anthropic:
+    existingSecret: chaos-agent-anthropic
+```
+
+**5. Install:**
+
+```bash
+helm install chaos-agent charts/chaos-agent -n chaos-system -f values-shop.yaml --wait
+```
+
+**6. Run:**
+
+```bash
+job="run-$(date +%Y%m%d-%H%M%S)"
+kubectl -n chaos-system create job "$job" --from=cronjob/chaos-agent-orchestrator
+kubectl -n chaos-system logs -f "job/$job"
+```
+
+A run stops on its own after its experiments, its model rounds (both in the RoE) or `orchestrator.activeDeadlineSeconds`. Let it finish: a run deleted in the middle leaves its last change in place until the next run starts and restores it. For runs on a schedule, set `orchestrator.schedule` to a cron expression.
+
+**The dashboard (optional).** With `grafana.dashboard.enabled` and `grafana.datasource.enabled`, the chart ships the dashboard and a Postgres datasource for a Grafana whose sidecars watch `chaos-system` (`lab/grafana-values.yaml` shows the settings). The datasource is rendered from the Postgres Secret, so on a first install it appears after one more `helm upgrade`.
 
 ## Inputs, each with its owner
 
@@ -66,10 +177,11 @@ Every experiment is stored as a chunk built by code from its data, so the model 
 
 ## The lab (`lab/`)
 
-- **kind** with one control-plane and three workers, each in its own zone, so node and zone failures can be tested on a laptop. Prometheus and Grafana run on the control-plane, outside the blast radius.
+- **kind** with one control-plane and three workers, each in its own zone, so node and zone failures can be tested on one machine. Prometheus and Grafana run on the control-plane, outside the blast radius.
 - **Online Boutique** (11 services, gRPC), vendored unchanged, with every change as a Kustomize patch: frontend pinned to one zone, an aggressive liveness probe, a tight CPU limit and a Secret in env. Real weaknesses of upstream (single replicas, a slow failure of about 20 seconds when a dependency disappears) were audited first.
 - **On EC2** (`infra/lab-ec2`, ADR-0041): the same lab on one m6a.2xlarge, brought up with Terraform, SSH only from allowed addresses (`allow-my-ip.sh`). `lab/remote.sh` syncs it with git, opens a shell or Grafana, runs the night in tmux, copies its logs, and stops or starts it.
 - **Chaos Mesh** 2.8.8, its controller on the control-plane, injecting only in the namespaces annotated for it (`lab/chaos-mesh-values.yaml`).
+- **Bank of Anthos** (Java and Python services, two Postgres databases), the second application, in its own namespace: 2 replicas per stateless service, its Google Cloud dependencies removed by Kustomize patches. It has no answer key; it shows the agent runs on another application with no change to the code.
 - **`boutique-hardened`:** the same app with 3 replicas, zone spread, PDBs, preStop hooks and no planted weaknesses: the eval's control group.
 - **`ground_truth.yaml`:** the answer key the agent never sees, used only by the eval.
 
