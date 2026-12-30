@@ -2,15 +2,15 @@
 
 Seven plans, and undo:
 - baseline: what a script would run, within the agent's budget: one pod deleted of every workload that is
-  not protected, then a lost node failure of every zone. The workloads and zones come from the observe
-  server, so the plan fits any application, not only the lab's.
+  not protected, then a lost node failure of every zone. The workloads and zones come from cluster-api,
+  so the plan fits any application, not only the lab's.
 - random: the agent's toolbox and budget without its judgment: max_experiments changes drawn without
   repeats, by --seed, from every change a script can make without guessing how the application is
   built (no fault limited by to, no second change): to every workload not protected, one pod deleted,
   scaled to 0, and with faults allowed, network delay of 300 ms and of 1 s, 30% packet loss, CPU and
   memory stress, one pod failed, one container killed and the clock an hour ahead; and every zone lost.
   The run's model is random-<seed>, so a series of seeds is scored as a range.
-- faults: every kind of fault once, through the runner and the disrupt server, each where the lab's
+- faults: every kind of fault once, through the runner and cluster-api, each where the lab's
   journeys must feel it, so a fault that is created but does nothing shows as withstood: a delay and a
   partition limited by to, a delay of every reply, packet loss, CPU and memory stress, a failed pod, a
   killed container and a clock moved. Run before trusting what faults find.
@@ -56,7 +56,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "orchestrator"))
 import config  # noqa: E402
-import mcp_client  # noqa: E402
+import tools_client  # noqa: E402
 from experiments import runner, undo  # noqa: E402
 from storage import db  # noqa: E402
 
@@ -117,18 +117,18 @@ def checks_plan(namespace):
 
 
 async def application_facts(conn, run_id, tools, roe):
-    """The workloads not protected, sorted by name, and the zones of the worker nodes, from the observe
-    server, as any script could read them."""
+    """The workloads not protected, sorted by name, and the zones of the worker nodes, from cluster-api,
+    as any script could read them."""
     namespace = roe["scope"]["namespaces"][0]
 
     async def read(tool):
-        out = json.loads(await mcp_client.call_tool(conn, run_id, tools, roe["scope"]["namespaces"], tool,
+        out = json.loads(await tools_client.call_tool(conn, run_id, tools, roe["scope"]["namespaces"], tool,
                                                     {"namespace": namespace}))
         if out["is_error"]:
             raise RuntimeError(f"{tool} failed: {out['content']}")
         return out["content"]
 
-    workloads = (await read("observe__get_workloads"))["result"]
+    workloads = await read("observe__get_workloads")
     placement = await read("observe__get_placement")
     workloads = [w for w in sorted(workloads, key=lambda w: w["name"])
                  if w["kind"] in WORKLOAD_KINDS and w["name"] not in roe["protected_workloads"]]
@@ -287,7 +287,7 @@ async def main(argv=None):
             raise SystemExit(f"run {run_id}: another run holds {scope[0]}")
         print(f"run {run_id}: {model}")
         try:
-            tools = {t["name"] for t in await mcp_client.load_tools(roe["max_level"])}
+            tools = {t["name"] for t in await tools_client.load_tools(roe["max_level"])}
             missing = runner.EXPERIMENT_TOOLS - tools
             if missing:
                 raise RuntimeError(f"server tools missing: {sorted(missing)}")

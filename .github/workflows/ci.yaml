@@ -25,9 +25,9 @@ jobs:
               with:
                   python-version: "3.15"
             - run: pip install ruff==0.17.6
-            - run: ruff check --select F --output-format github orchestrator servers/mcp eval
+            - run: ruff check --select F --output-format github orchestrator servers eval
 
-    # Each part is tested on the Python it runs on: the MCP servers on the image's 3.15, the
+    # Each part is tested on the Python it runs on: the tool servers on the image's 3.15, the
     # orchestrator on 3.14 (onnxruntime, under fastembed, has no 3.15 wheel yet).
     test-servers:
         runs-on: ubuntu-24.04
@@ -40,10 +40,10 @@ jobs:
               with:
                   python-version: "3.15"
                   cache: pip
-                  cache-dependency-path: servers/mcp/requirements.txt
-            - run: pip install --require-hashes -r servers/mcp/requirements.txt
-            - run: pip install pytest==9.2.0
-            - run: python -m pytest -q servers/mcp/tests/unit
+                  cache-dependency-path: servers/requirements.txt
+            - run: pip install --require-hashes -r servers/requirements.txt
+            - run: pip install pytest==9.2.0 httpx2==2.18.4 # httpx2: FastAPI's test client
+            - run: python -m pytest -q servers/tests/unit
 
     test-orchestrator:
         runs-on: ubuntu-24.04
@@ -95,12 +95,16 @@ jobs:
                           return 1
                       fi
                   }
-                  refused "mcp.allowedNamespaces is required" --set mcp.image.tag=ci
-                  refused "mcp.image.tag is required" --set "mcp.allowedNamespaces={shop}"
+                  refused "servers.allowedNamespaces is required" --set servers.image.tag=ci
+                  refused "servers.image.tag is required" --set "servers.allowedNamespaces={shop}"
                   refused "nodeActions must be none, scope_only or whole_node" \
-                      --set mcp.image.tag=ci --set "mcp.allowedNamespaces={shop}" \
-                      --set mcp.levels.disrupt.enabled=true --set mcp.levels.disrupt.nodeActions=off
-                  refused "orchestrator.namespace must be one of mcp.allowedNamespaces" \
+                      --set servers.image.tag=ci --set "servers.allowedNamespaces={shop}" \
+                      --set servers.levels.observe.enabled=true --set servers.levels.disrupt.enabled=true \
+                      --set servers.levels.disrupt.nodeActions=off
+                  refused "servers.levels.disrupt needs servers.levels.observe" \
+                      --set servers.image.tag=ci --set "servers.allowedNamespaces={shop}" \
+                      --set servers.levels.disrupt.enabled=true
+                  refused "orchestrator.namespace must be one of servers.allowedNamespaces" \
                       -f charts/chaos-agent/ci/all-levels-values.yaml --set orchestrator.namespace=kube-system
                   refused "orchestrator.anthropic.existingSecret is required" \
                       -f charts/chaos-agent/ci/all-levels-values.yaml --set orchestrator.anthropic.existingSecret=
@@ -108,21 +112,33 @@ jobs:
               uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
               with:
                   cluster_name: chaos-ci
-            - name: Build the MCP image and load it into kind
+            - name: Build the servers image and load it into kind
               run: |
-                  docker build -t chaos-agent-mcp:ci servers/mcp
-                  kind load docker-image chaos-agent-mcp:ci --name chaos-ci
+                  docker build -t chaos-agent-servers:ci servers
+                  kind load docker-image chaos-agent-servers:ci --name chaos-ci
             - name: Install
               run: |
                   kubectl create namespace shop
                   kubectl create namespace pay
                   helm install ci charts/chaos-agent -f charts/chaos-agent/ci/all-levels-values.yaml \
                       --namespace chaos-system --create-namespace --wait --timeout 5m
-            - name: The observe server may read what inspect_workload needs
+            - name: cluster-api may read what inspect_workload needs, and load-runner may change nothing
               run: |
                   for resource in pods replicasets.apps events; do
-                      kubectl auth can-i list "$resource" -n shop --as=system:serviceaccount:chaos-system:ci-mcp-observe
+                      kubectl auth can-i list "$resource" -n shop --as=system:serviceaccount:chaos-system:ci-cluster-api
                   done
+                  if kubectl auth can-i patch deployments.apps -n shop --as=system:serviceaccount:chaos-system:ci-load-runner; then
+                      echo "::error::load-runner may patch Deployments"
+                      exit 1
+                  fi
+            - name: The servers answer only with the token
+              run: |
+                  kubectl -n chaos-system port-forward svc/ci-cluster-api 8081:8081 > /dev/null &
+                  timeout 30 bash -c 'until (echo > /dev/tcp/127.0.0.1/8081) 2> /dev/null; do sleep 1; done'
+                  status() { curl -s -o /dev/null -w '%{http_code}' "$@" http://127.0.0.1:8081/tools; }
+                  token=$(kubectl -n chaos-system get secret ci-servers-token -o jsonpath='{.data.token}' | base64 -d)
+                  test "$(status)" = 401
+                  test "$(status -H "Authorization: Bearer $token")" = 200
             - name: The API server type-checks every admission policy without warnings
               run: |
                   kubectl wait validatingadmissionpolicy --all \
@@ -146,14 +162,14 @@ jobs:
             id-token: write
             attestations: write
         env:
-            IMAGE_NAME: ghcr.io/noamkux/chaos-agent-mcp
-            IMAGE: ghcr.io/noamkux/chaos-agent-mcp:sha-${{ github.sha }}
+            IMAGE_NAME: ghcr.io/noamkux/chaos-agent-servers
+            IMAGE: ghcr.io/noamkux/chaos-agent-servers:sha-${{ github.sha }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
             - name: Build
-              run: docker build -t "$IMAGE" servers/mcp
+              run: docker build -t "$IMAGE" servers
             - name: Scan for fixable HIGH and CRITICAL vulnerabilities
               uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
               with:

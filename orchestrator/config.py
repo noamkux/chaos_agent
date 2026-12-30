@@ -66,7 +66,7 @@ def load_roe(path):
     # No default: what the agent may not touch is the RoE owner's decision, and it must be made on purpose.
     if "deny" not in roe:
         raise ValueError(f"{path}: deny is required: the API groups and group/Kinds the agent may never "
-                         "change, or deny: [] to deny nothing beyond what the disrupt server always refuses")
+                         "change, or deny: [] to deny nothing beyond what cluster-api always refuses")
     if not isinstance(roe["deny"], list) or not all(isinstance(d, str) and d for d in roe["deny"]):
         raise ValueError(f"{path}: deny must be a list of API groups (argoproj.io) or group/Kinds "
                          "(argoproj.io/Application)")

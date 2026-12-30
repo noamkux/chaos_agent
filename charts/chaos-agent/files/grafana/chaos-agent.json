@@ -1591,7 +1591,7 @@
     "w": 24,
     "h": 10
    },
-   "description": "Every call the orchestrator made for the run, through the MCP servers or its own tools, newest first. allowed false: refused before it left the orchestrator. Output is cut at 400 characters; inspect a cell for all of it.",
+   "description": "Every call the orchestrator made for the run, through the tool servers or its own tools, newest first. allowed false: refused before it left the orchestrator. Output is cut at 400 characters; inspect a cell for all of it.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "chaos-agent-postgres"

@@ -1,4 +1,4 @@
-mcp:
+servers:
   image:
     tag: ci
   allowedNamespaces: [shop, pay]

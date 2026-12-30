@@ -1,0 +1,149 @@
+{{- /* The two tool servers: same image, each with its own ROLE and ServiceAccount. cluster-api reads and
+changes the cluster; load-runner runs k6, apart from it, so load that takes a pod down never takes down the
+server that restores what an experiment changed. */ -}}
+{{- $root := . }}
+{{- $levels := .Values.servers.levels }}
+{{- if not .Values.servers.allowedNamespaces }}
+{{- fail "servers.allowedNamespaces is required: the namespaces the tool servers may touch" }}
+{{- end }}
+{{- $tag := required "servers.image.tag is required" .Values.servers.image.tag }}
+{{- if and $levels.disrupt.enabled (not $levels.observe.enabled) }}
+{{- fail "servers.levels.disrupt needs servers.levels.observe: both are served by cluster-api" }}
+{{- end }}
+{{- $nodeActions := $levels.disrupt.nodeActions | default "none" }}
+{{- if not (has $nodeActions (list "none" "scope_only" "whole_node")) }}
+{{- fail "servers.levels.disrupt.nodeActions must be none, scope_only or whole_node" }}
+{{- end }}
+{{- $faults := $levels.disrupt.faults | default false }}
+{{- if not (kindIs "bool" $faults) }}
+{{- fail "servers.levels.disrupt.faults must be true or false" }}
+{{- end }}
+{{- $roles := list }}
+{{- if $levels.observe.enabled }}{{ $roles = append $roles "cluster-api" }}{{ end }}
+{{- if $levels.probe.enabled }}{{ $roles = append $roles "load-runner" }}{{ end }}
+{{- range $role := $roles }}
+{{- $name := include "chaos-agent.servers.fullname" (list $root $role) }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root $role) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root $role) | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "chaos-agent.servers.selectorLabels" (list $root $role) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "chaos-agent.servers.selectorLabels" (list $root $role) | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        # 65532 is nonroot in the Chainguard base image (the same UID as distroless). It must match the
+        # image's /etc/passwd, or Python has no user name and no home directory.
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $root.Values.servers.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.servers.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          image: "{{ $root.Values.servers.image.repository }}:{{ $tag }}"
+          imagePullPolicy: {{ $root.Values.servers.image.pullPolicy }}
+          env:
+            - name: ROLE
+              value: {{ $role | quote }}
+            - name: SERVERS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "chaos-agent.servers.tokenSecret" $root }}
+                  key: token
+            - name: ALLOWED_NAMESPACES
+              value: {{ join "," $root.Values.servers.allowedNamespaces | quote }}
+            - name: PORT
+              value: {{ $root.Values.servers.port | quote }}
+            {{- if eq $role "cluster-api" }}
+            - name: DISRUPT
+              value: {{ $levels.disrupt.enabled | quote }}
+            - name: NODE_ACTIONS
+              value: {{ $nodeActions | quote }}
+            - name: FAULTS
+              value: {{ $faults | quote }}
+            # Where cluster-api keeps its snapshots: its own namespace.
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- else }}
+            {{- with $levels.probe.limits }}
+            - name: LONGEST_K6_RUN_S
+              value: {{ .longestK6RunS | quote }}
+            - name: LONGEST_REQUEST_WAIT_S
+              value: {{ .longestRequestWaitS | quote }}
+            - name: MAX_NEW_USERS_PER_SECOND
+              value: {{ .maxNewUsersPerSecond | quote }}
+            - name: MAX_CONCURRENT_USERS_PER_JOURNEY
+              value: {{ .maxConcurrentUsersPerJourney | quote }}
+            {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $root.Values.servers.port }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml $root.Values.servers.resources | nindent 12 }}
+          volumeMounts:
+            # k6 configs and results, and the Kubernetes discovery cache; the root filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root $role) | nindent 4 }}
+spec:
+  selector:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root $role) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $root.Values.servers.port }}
+      targetPort: http
+{{- end }}

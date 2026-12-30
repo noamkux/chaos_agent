@@ -1,0 +1,18 @@
+{{- /* The token the orchestrator sends to the tool servers with every call. Made on the first install and
+kept on every upgrade. Set servers.auth.existingSecret to bring your own (GitOps tools render the chart
+without the cluster, so they would make a new one every time). */ -}}
+{{- if not .Values.servers.auth.existingSecret }}
+{{- $name := include "chaos-agent.servers.tokenSecret" . }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+type: Opaque
+data:
+  {{- if $existing }}
+  token: {{ index $existing.data "token" }}
+  {{- else }}
+  token: {{ randAlphaNum 48 | b64enc }}
+  {{- end }}
+{{- end }}

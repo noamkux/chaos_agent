@@ -1,0 +1,205 @@
+{{- /* The Kubernetes permissions of the two tool servers. Everything that writes is only in the allowed
+namespaces, except node actions, which are cluster-wide by nature and off by default. */ -}}
+{{- $root := . }}
+{{- $levels := .Values.servers.levels }}
+
+{{- /* load-runner: read a Service, to check that a port is declared before sending traffic to it. */ -}}
+{{- if $levels.probe.enabled }}
+{{- $name := include "chaos-agent.servers.fullname" (list $root "load-runner") }}
+{{- range $namespace := .Values.servers.allowedNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "load-runner") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "load-runner") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $root.Release.Namespace }}
+{{- end }}
+{{- end }}
+
+{{- /* cluster-api reads the namespaces through the built-in view ClusterRole (no Secrets), and nodes
+cluster-wide (read only), to know which node and zone every pod runs on. */ -}}
+{{- if $levels.observe.enabled }}
+{{- $name := include "chaos-agent.servers.fullname" (list $root "cluster-api") }}
+{{- range $namespace := .Values.servers.allowedNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-view
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $root.Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-nodes
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-nodes
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-nodes
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $root.Release.Namespace }}
+
+{{- /* With disrupt: change any object in the allowed namespaces, custom resources included. What may never
+be changed is enforced by the cluster-api-guard admission policy. Snapshots are Secrets in its own namespace. */ -}}
+{{- if $levels.disrupt.enabled }}
+{{- range $namespace := .Values.servers.allowedNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-disrupt
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: [patch, update]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  # Evict pods from a node in these namespaces, as kubectl drain does (PodDisruptionBudgets respected).
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
+  {{- if $levels.disrupt.faults }}
+  # Chaos Mesh faults: read, create and delete its four fault kinds. Reads are not left to the view
+  # ClusterRole, which covers Chaos Mesh only if its chart aggregates to it.
+  - apiGroups: [chaos-mesh.org]
+    resources: [networkchaos, stresschaos, podchaos, timechaos]
+    verbs: [get, create, delete]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-disrupt
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-disrupt
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $root.Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-snapshots
+  namespace: {{ $root.Release.Namespace }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, get, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-snapshots
+  namespace: {{ $root.Release.Namespace }}
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-snapshots
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $root.Release.Namespace }}
+
+{{- /* Node actions: patch nodes (what may change on a node is limited by the admission policy), and with
+whole_node, list and evict pods in every namespace. */ -}}
+{{- if has ($levels.disrupt.nodeActions | default "none") (list "scope_only" "whole_node") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-node-actions
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [patch]
+  {{- if eq $levels.disrupt.nodeActions "whole_node" }}
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-node-actions
+  labels:
+    {{- include "chaos-agent.servers.selectorLabels" (list $root "cluster-api") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-node-actions
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $root.Release.Namespace }}
+{{- end }}
+{{- end }}
+{{- end }}

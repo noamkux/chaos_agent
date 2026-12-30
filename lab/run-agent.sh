@@ -7,7 +7,7 @@
 #        MODEL=claude-haiku-5-5 lab/run-agent.sh   a cheaper run while developing
 #        APP=bank lab/run-agent.sh             a run on lab/apps/bank instead of lab/apps/boutique: its
 #                                              inputs, and its namespace (the first of its RoE's scope,
-#                                              which must be one of the chart's mcp.allowedNamespaces)
+#                                              which must be one of the chart's servers.allowedNamespaces)
 # Follow it live in another terminal with lab/watch-run.sh. Ctrl+C here stops following, not the run.
 set -euo pipefail
 

@@ -4,7 +4,8 @@ Everything comes from the environment, so the same image runs in any cluster:
 - ROE_FILE, TARGET_FILE: the Rules of Engagement and the application's profile (a mounted ConfigMap).
 - TARGET_NAMESPACE: the namespace of the application under test, one of the RoE's scope.
 - CHAOS_MODEL: the Claude model.
-- ANTHROPIC_API_KEY (from a Secret), PG* (Postgres), MCP_<LEVEL>_URL (the servers).
+- ANTHROPIC_API_KEY (from a Secret), PG* (Postgres), CLUSTER_API_URL, LOAD_RUNNER_URL
+  and SERVERS_TOKEN (the tool servers).
 
 Exit codes: 0 completed, 1 failed, 2 not started (bad inputs, or another run holds the namespace),
 130 interrupted (SIGTERM from Kubernetes at the Job's deadline, or Ctrl+C). An interrupted run is

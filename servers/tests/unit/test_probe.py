@@ -1,13 +1,13 @@
-"""The probe server without k6 or a cluster: reading k6's output, p95, how many users run at once, and
+"""load-runner without k6 or a cluster: reading k6's output, p95, how many users run at once, and
 every input it refuses before k6 starts."""
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mcp.server.mcpserver.exceptions import ToolError
 
 import probe
+from scope import ToolError
 
 OUT_JSON = Path(__file__).resolve().parent / "fixtures" / "out.json"
 

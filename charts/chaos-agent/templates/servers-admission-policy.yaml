@@ -1,8 +1,8 @@
-{{- /* Enforced by the API server for the disrupt server's ServiceAccount, whatever the server's own code does:
+{{- /* Enforced by the API server for cluster-api's ServiceAccount, whatever the server's own code does:
 what the RBAC rules allow (patch and update on everything) minus what must never be changed. */ -}}
-{{- if .Values.mcp.levels.disrupt.enabled }}
-{{- $name := printf "%s-mcp-disrupt-guard" .Release.Name }}
-{{- $sa := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "chaos-agent.mcp.fullname" (list . "disrupt")) }}
+{{- if .Values.servers.levels.disrupt.enabled }}
+{{- $name := printf "%s-cluster-api-guard" .Release.Name }}
+{{- $sa := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "chaos-agent.servers.fullname" (list . "cluster-api")) }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -18,7 +18,7 @@ spec:
         # "*/*" matches every resource and every subresource.
         resources: ["*/*"]
   matchConditions:
-    - name: only-the-disrupt-server
+    - name: only-cluster-api
       expression: request.userInfo.username == {{ $sa | quote }}
   variables:
     - name: snapshotSecret
@@ -38,10 +38,10 @@ spec:
     - expression: >-
         variables.snapshotSecret || variables.podEviction || (!has(request.subResource) && (request.operation == "UPDATE"
         || (request.operation == "DELETE" && request.resource.group == "" && request.resource.resource == "pods")
-        {{- if .Values.mcp.levels.disrupt.faults }}
+        {{- if .Values.servers.levels.disrupt.faults }}
         || (variables.fault && request.operation in ["CREATE", "DELETE"])
         {{- end }}))
-      message: "the disrupt server may only update objects, delete and evict pods, and manage its own snapshots and faults"
+      message: "cluster-api may only update objects, delete and evict pods, and manage its own snapshots and faults"
     # A Chaos Mesh object chooses its pods by its selector, in any namespace, and a Schedule or a Workflow
     # creates faults of its own: none may be changed, only the server's own faults created and deleted.
     - expression: >-
@@ -70,11 +70,11 @@ spec:
     - expression: >-
         request.operation != "UPDATE" || request.resource.resource == "pods"
         || !has(object.spec) || !has(object.spec.template) || !has(object.spec.template.spec)
-        || ({{ include "chaos-agent.mcp.podGuard" (list "object.spec.template.spec" "oldObject.spec.template.spec") | nindent 10 | trim }})
+        || ({{ include "chaos-agent.servers.podGuard" (list "object.spec.template.spec" "oldObject.spec.template.spec") | nindent 10 | trim }})
       message: "a pod template change may not touch images, commands, args, security context, service account, host access or volumes"
     - expression: >-
         request.operation != "UPDATE" || request.resource.resource != "pods"
-        || ({{ include "chaos-agent.mcp.podGuard" (list "object.spec" "oldObject.spec") | nindent 10 | trim }})
+        || ({{ include "chaos-agent.servers.podGuard" (list "object.spec" "oldObject.spec") | nindent 10 | trim }})
       message: "a pod change may not touch images, commands, args, security context, service account, host access or volumes"
     # A node may only be cordoned and uncordoned, and get or lose the server's own chaos-agent.io/ taints.
     - expression: >-
@@ -86,7 +86,7 @@ spec:
         && object.spec.?podCIDR.orValue("") == oldObject.spec.?podCIDR.orValue("")
         && object.spec.?podCIDRs.orValue([]) == oldObject.spec.?podCIDRs.orValue([])
         && object.spec.?providerID.orValue("") == oldObject.spec.?providerID.orValue(""))
-      message: "on a node, the disrupt server may change only spec.unschedulable and its own chaos-agent.io/ taints"
+      message: "on a node, cluster-api may change only spec.unschedulable and its own chaos-agent.io/ taints"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

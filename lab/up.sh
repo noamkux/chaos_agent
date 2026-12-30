@@ -84,7 +84,7 @@ helm upgrade --install grafana grafana-community/grafana \
   --wait --timeout 5m
 
 # 4c. The chart's images, built here and loaded into the control-plane, if it does not have them yet.
-for image in mcp orchestrator; do
+for image in servers orchestrator; do
   if ! docker exec "$CLUSTER_NAME-control-plane" crictl images -o json \
       | jq -e --arg i "chaos-agent-$image:dev" '[.images[].repoTags[]] | any(endswith("/" + $i))' >/dev/null; then
     "$SCRIPT_DIR/dev.sh" load "$image"

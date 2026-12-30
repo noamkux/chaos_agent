@@ -1,16 +1,16 @@
 {{- /* The agent (ADR-0039): a CronJob whose Jobs are runs, with no access to the cluster's API at all.
-It reaches the cluster only through the MCP servers, Postgres through its Service, and Claude through
+It reaches the cluster only through the tool servers, Postgres through its Service, and Claude through
 the API key from a Secret the customer made. */ -}}
 {{- if .Values.orchestrator.enabled }}
 {{- $o := .Values.orchestrator }}
 {{- $tag := required "orchestrator.image.tag is required" $o.image.tag }}
-{{- if not (has $o.namespace .Values.mcp.allowedNamespaces) }}
-{{- fail "orchestrator.namespace must be one of mcp.allowedNamespaces" }}
+{{- if not (has $o.namespace .Values.servers.allowedNamespaces) }}
+{{- fail "orchestrator.namespace must be one of servers.allowedNamespaces" }}
 {{- end }}
 {{- $inputs := required "orchestrator.inputsConfigMap is required: a ConfigMap with roe.yaml and target.yaml" $o.inputsConfigMap }}
 {{- $secret := required "orchestrator.anthropic.existingSecret is required: a Secret with the Anthropic API key" $o.anthropic.existingSecret }}
-{{- if not .Values.mcp.levels.observe.enabled }}
-{{- fail "orchestrator needs mcp.levels.observe.enabled: every run starts from discovery" }}
+{{- if not .Values.servers.levels.observe.enabled }}
+{{- fail "orchestrator needs servers.levels.observe.enabled: every run starts from discovery" }}
 {{- end }}
 {{- if not .Values.postgresql.enabled }}
 {{- fail "orchestrator needs postgresql.enabled: runs, steps, undos and knowledge are stored there" }}
@@ -98,12 +98,17 @@ spec:
                     secretKeyRef:
                       name: {{ include "chaos-agent.postgresql.secretName" . }}
                       key: password
-                {{- range $level, $config := .Values.mcp.levels }}
-                {{- if $config.enabled }}
-                - name: MCP_{{ upper $level }}_URL
-                  value: "http://{{ include "chaos-agent.mcp.fullname" (list $ $level) }}:{{ $.Values.mcp.port }}/mcp"
+                - name: CLUSTER_API_URL
+                  value: "http://{{ include "chaos-agent.servers.fullname" (list $ "cluster-api") }}:{{ .Values.servers.port }}"
+                {{- if .Values.servers.levels.probe.enabled }}
+                - name: LOAD_RUNNER_URL
+                  value: "http://{{ include "chaos-agent.servers.fullname" (list $ "load-runner") }}:{{ .Values.servers.port }}"
                 {{- end }}
-                {{- end }}
+                - name: SERVERS_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "chaos-agent.servers.tokenSecret" . }}
+                      key: token
                 # Nothing writes to the image; libraries that want a home or a temp dir get /tmp.
                 - name: HOME
                   value: /tmp

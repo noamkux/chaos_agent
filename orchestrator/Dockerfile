@@ -1,4 +1,4 @@
-# The orchestrator: one run of the agent per container (ADR-0039). Python 3.14, not the MCP image's
+# The orchestrator: one run of the agent per container (ADR-0039). Python 3.14, not the servers image's
 # Chainguard 3.15: onnxruntime, under fastembed, has no 3.15 wheel yet. Both stages use the same digest:
 # the venv is linked to this exact Python.
 FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS build
@@ -18,7 +18,7 @@ RUN /app/venv/bin/python -c "from agent import knowledge; knowledge.embedder()" 
     && chmod -R a+rX /app/models
 
 FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
-# The same nonroot user as the MCP image (65532), so the chart sets one identity for both.
+# The same nonroot user as the servers image (65532), so the chart sets one identity for both.
 RUN groupadd --gid 65532 nonroot \
     && useradd --uid 65532 --gid 65532 --no-create-home --shell /usr/sbin/nologin nonroot
 WORKDIR /app
@@ -26,7 +26,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH="/app/venv/bin:$PATH" \
     FASTEMBED_CACHE_PATH=/app/models HF_HUB_OFFLINE=1
 COPY --from=build /app/venv /app/venv
 COPY --from=build /app/models /app/models
-COPY main.py config.py mcp_client.py ./
+COPY main.py config.py tools_client.py ./
 COPY agent/ agent/
 COPY experiments/ experiments/
 COPY storage/ storage/
