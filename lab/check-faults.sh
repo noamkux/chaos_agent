@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Checks that every kind of fault acts, in about 3 minutes: each is created by the disrupt server's own code
+# Checks that every kind of fault acts, in about 3 minutes: each is created by the server's own code
 # (create_fault, with the selector it builds from the workload), its effect measured directly, then deleted
 # (delete_fault) and checked gone. A fault Chaos Mesh reports as injected can still do nothing (a delay
 # limited by to did nothing through a Service, ADR-0015), so the effect is measured, not the status.
 #
 # The faults act on a Deployment of its own, nettest (curl, in the app's namespace), and on frontend's
-# replies; nothing else in the app is touched. Needs kubectl on the lab's cluster and the MCP server's
+# replies; nothing else in the app is touched. Needs kubectl on the lab's cluster and the servers'
 # Python packages, from .venv as lab/dev.sh uses them.
 #
 # Usage: lab/check-faults.sh [namespace]     (boutique by default; its frontend Service must answer on 80)
@@ -15,16 +15,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 NS="${1:-boutique}"
 # The lab's scripts run the code from this folder with the packages of .venv (made once:
-# python3 -m venv .venv && .venv/bin/pip install kubernetes mcp 'psycopg[binary]' pyyaml pgvector).
+# python3 -m venv .venv && .venv/bin/pip install kubernetes httpx2 'psycopg[binary]' pyyaml pgvector).
 PYTHON="${PYTHON:-$( [ -x "$REPO_DIR/.venv/bin/python" ] && echo "$REPO_DIR/.venv/bin/python" || echo python3 )}"
 DURATION_S=60   # Chaos Mesh stops a fault by itself after this and 30 s more, if the script dies first
 PASSED=0
 FAILED=0
 FAULTS=()   # "kind name" of every fault created, deleted again on exit
 
-# create_fault and delete_fault from servers/mcp/disrupt.py, run here with this machine's kubeconfig.
+# create_fault and delete_fault from servers/disrupt.py, run here with this machine's kubeconfig.
 disrupt() {
-  (cd "$REPO_DIR/servers/mcp" && ALLOWED_NAMESPACES="$NS" DURATION_S="$DURATION_S" "$PYTHON" - "$@" <<'PY'
+  (cd "$REPO_DIR/servers" && ALLOWED_NAMESPACES="$NS" DURATION_S="$DURATION_S" "$PYTHON" - "$@" <<'PY'
 import json, os, sys, uuid
 import disrupt
 action, namespace = sys.argv[1], sys.argv[2]

@@ -7,12 +7,11 @@ import uuid
 from typing import Any
 
 from kubernetes.client.exceptions import ApiException
-from mcp.server.mcpserver.exceptions import ToolError
 
 from kubernetes import client
 
 from k8s import CONTROL_PLANE_LABEL, core, dynamic_client, namespaced_kinds, serialize
-from scope import check_scope
+from scope import ToolError, check_scope
 
 # Kinds that can never be changed: data that cannot be restored, and credentials and permissions.
 # Everything else, custom resources included, may be patched.
@@ -362,7 +361,7 @@ def delete_fault(namespace: str, fault_kind: str, fault_name: str) -> dict[str, 
     return {"deleted": True, "fault_name": fault_name}
 
 
-# Node actions, set by the cluster admin in the chart values (mcp.levels.disrupt.nodeActions):
+# Node actions, set by the cluster admin in the chart values (servers.levels.disrupt.nodeActions):
 # none, scope_only (cordon, and evict only pods in the allowed namespaces), or whole_node (evict every
 # pod on the node, and the lost-node taint, which cannot be limited to a namespace).
 NODE_ACTIONS = os.environ.get("NODE_ACTIONS", "none")
@@ -378,7 +377,7 @@ def node_to_fail(name, whole_node):
     action that reaches every pod on the node, a node where the chaos agent itself runs: if its
     servers or database were evicted, nothing would be left to restore the node."""
     if NODE_ACTIONS not in ("scope_only", "whole_node"):
-        raise ToolError("node actions are not enabled for this server (mcp.levels.disrupt.nodeActions)")
+        raise ToolError("node actions are not enabled for this server (servers.levels.disrupt.nodeActions)")
     if whole_node and NODE_ACTIONS != "whole_node":
         raise ToolError("this action reaches every pod on the node, which needs nodeActions: whole_node")
     try:

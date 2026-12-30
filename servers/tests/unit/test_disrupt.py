@@ -1,12 +1,12 @@
-"""The disrupt server's guards without a cluster: forbidden fields, what a snapshot keeps, and the node
+"""cluster-api's guards without a cluster: forbidden fields, what a snapshot keeps, and the node
 actions' checks, evictions and restore."""
 from types import SimpleNamespace as NS
 
 import pytest
 from kubernetes.client.exceptions import ApiException
-from mcp.server.mcpserver.exceptions import ToolError
 
 import disrupt
+from scope import ToolError
 
 
 @pytest.mark.parametrize("patch, found", [

@@ -15,44 +15,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{- /* MCP servers. Called with (list $ $level), where $level is observe, probe or disrupt. */ -}}
-{{- define "chaos-agent.mcp.fullname" -}}
-{{- printf "%s-mcp-%s" (index . 0).Release.Name (index . 1) -}}
+{{- /* The tool servers. Called with (list $ $role), where $role is cluster-api or load-runner. */ -}}
+{{- define "chaos-agent.servers.fullname" -}}
+{{- printf "%s-%s" (index . 0).Release.Name (index . 1) -}}
 {{- end -}}
 
-{{- define "chaos-agent.mcp.selectorLabels" -}}
-app.kubernetes.io/name: mcp
+{{- define "chaos-agent.servers.selectorLabels" -}}
+app.kubernetes.io/name: servers
 app.kubernetes.io/instance: {{ (index . 0).Release.Name }}
 app.kubernetes.io/component: {{ index . 1 }}
 {{- end -}}
 
-{{- /* The Kubernetes permissions of each level. A level with no rules gets no Role. */ -}}
-{{- define "chaos-agent.mcp.rules" -}}
-{{- if eq . "probe" }}
-# Read a Service to check that a port is declared before sending traffic to it.
-- apiGroups: [""]
-  resources: [services]
-  verbs: [get]
-{{- else if eq . "disrupt" }}
-# Change any object in the namespace, custom resources included. Reads come from the built-in view
-# ClusterRole (no Secrets). What may never be changed is enforced by the disrupt-guard admission policy.
-- apiGroups: ["*"]
-  resources: ["*"]
-  verbs: [patch, update]
-- apiGroups: [""]
-  resources: [pods]
-  verbs: [delete]
-# Evict pods from a node in these namespaces, as kubectl drain does (PodDisruptionBudgets respected).
-- apiGroups: [""]
-  resources: [pods/eviction]
-  verbs: [create]
-{{- end }}
+{{- define "chaos-agent.servers.tokenSecret" -}}
+{{- .Values.servers.auth.existingSecret | default (printf "%s-servers-token" .Release.Name) -}}
 {{- end -}}
-
 
 {{- /* CEL: the pod spec at path (string) did not change in any field that would run other code or gain
 privileges, compared to the same path in oldObject. Called with (list "object.spec" "oldObject.spec"). */ -}}
-{{- define "chaos-agent.mcp.podGuard" -}}
+{{- define "chaos-agent.servers.podGuard" -}}
 {{- $new := index . 0 -}}{{- $old := index . 1 -}}
 {{ $new }}.containers.map(c, c.image) == {{ $old }}.containers.map(c, c.image)
 && {{ $new }}.containers.map(c, c.?command.orValue([])) == {{ $old }}.containers.map(c, c.?command.orValue([]))

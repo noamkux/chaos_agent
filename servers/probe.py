@@ -9,14 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from kubernetes.client.exceptions import ApiException
-from mcp.server.mcpserver.exceptions import ToolError
 
 from k8s import core
-from scope import check_scope
+from scope import ToolError, check_scope
 
 JOURNEYS_SCRIPT = Path(__file__).parent / "journeys.js"
 
-# Caps set by the cluster admin in the chart values (mcp.levels.probe.limits) and enforced on every
+# Caps set by the cluster admin in the chart values (servers.levels.probe.limits) and enforced on every
 # measurement, whatever target.yaml asks for. The defaults are for a run outside the chart.
 LONGEST_K6_RUN_S = int(os.environ.get("LONGEST_K6_RUN_S", "300"))
 LONGEST_REQUEST_WAIT_S = int(os.environ.get("LONGEST_REQUEST_WAIT_S", "30"))

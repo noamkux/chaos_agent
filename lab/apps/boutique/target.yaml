@@ -46,7 +46,7 @@ steady_state:
   p95_ms: 500
 
 # How the orchestrator measures this application. Every setting is optional;
-# a missing one gets the default shown here. The probe server caps some of them.
+# a missing one gets the default shown here. load-runner caps some of them.
 measurement:
   new_users_per_second: 2          # per journey
   fail_request_after_s: 10         # a request with no answer by then counts as failed

@@ -72,12 +72,12 @@ The eval: [eval/README.md](eval/README.md).
 - For faults only: Chaos Mesh, installed on its own. If it runs with `enableFilterNamespace`, annotate the application's namespace with `chaos-mesh.org/inject=enabled`.
 - An Anthropic API key.
 
-**1. The images.** Build both and push them to a registry the cluster pulls from. CI also publishes the MCP image as `ghcr.io/noamkux/chaos-agent-mcp:sha-<commit>`, with its SBOM and provenance.
+**1. The images.** Build both and push them to a registry the cluster pulls from. CI also publishes the servers image as `ghcr.io/noamkux/chaos-agent-servers:sha-<commit>`, with its SBOM and provenance.
 
 ```bash
-docker build -t <registry>/chaos-agent-mcp:<tag> servers/mcp
+docker build -t <registry>/chaos-agent-servers:<tag> servers
 docker build -t <registry>/chaos-agent-orchestrator:<tag> orchestrator
-docker push <registry>/chaos-agent-mcp:<tag>
+docker push <registry>/chaos-agent-servers:<tag>
 docker push <registry>/chaos-agent-orchestrator:<tag>
 ```
 
@@ -100,9 +100,9 @@ kubectl -n chaos-system create configmap shop-inputs --from-file=roe.yaml --from
 **4. The values,** for an application in namespace `shop`:
 
 ```yaml
-mcp:
+servers:
   image:
-    repository: <registry>/chaos-agent-mcp
+    repository: <registry>/chaos-agent-servers
     tag: <tag>
   allowedNamespaces: [shop]
   levels:
@@ -145,21 +145,22 @@ A run stops on its own after its experiments, its model rounds (both in the RoE)
 
 - **`target.yaml`** (the application team): the user journeys k6 runs, the steady state (success rate and p95), and the measurement timings.
 - **`roe.yaml`** (security or operations): the namespaces in scope, the highest action level, node actions, faults, protected workloads, what may never be changed, and the limits per run (experiments, model rounds, restore time).
-- **The chart values** (the cluster admin): which levels run, whether node actions and Chaos Mesh faults are allowed in the cluster, and caps the probe server enforces whatever a run asks for (longest k6 run, users per second, request timeout).
+- **The chart values** (the cluster admin): which levels run, whether node actions and Chaos Mesh faults are allowed in the cluster, and caps load-runner enforces whatever a run asks for (longest k6 run, users per second, request timeout).
 
 ## Safety
 
-- **Three permission levels, three pods.** One MCP server codebase is deployed as observe, probe and disrupt, each with its own ServiceAccount. A run gets only the tools of its level.
+- **Three permission levels, two servers.** `cluster-api` reads (observe) and changes (disrupt) the cluster; `load-runner` runs k6 (probe) and may only read Services. Each has its own ServiceAccount, and `cluster-api` gets no write permission and serves no disrupt tool unless the chart turns the level on. A run gets only the tools of its level.
+- **The servers answer only the orchestrator:** every call carries a token from a Secret, and a NetworkPolicy lets in only the orchestrator's pods.
 - **Every call goes through the orchestrator,** which rejects tools the run does not have and namespaces outside the scope, and records the call before it runs, denied calls included.
-- **What may never change:** Secrets, PersistentVolumeClaims, ServiceAccounts and RBAC, and the images, commands, security context and volumes of pods, always; plus the API groups and kinds the RoE denies (GitOps, cloud resources, backups, database operators). The disrupt server refuses them, and a ValidatingAdmissionPolicy enforces the same list in the API server.
+- **What may never change:** Secrets, PersistentVolumeClaims, ServiceAccounts and RBAC, and the images, commands, security context and volumes of pods, always; plus the API groups and kinds the RoE denies (GitOps, cloud resources, backups, database operators). `cluster-api` refuses them, and a ValidatingAdmissionPolicy enforces the same list in the API server.
 - **Faults are built by the server,** not written by the model: a fault kind and a few capped parameters, pods selected by the workload's labels in its own namespace. The admission policy allows only the server's own faults, selecting pods in their own namespace, and no change to any Chaos Mesh object; every fault also stops by itself after its duration.
 - **Protected workloads** are measured and never changed (in the lab, redis-cart, whose carts live on an emptyDir).
 - **Undo:** every change has a snapshot (a Secret in `chaos-system`) and an undo row written before the change. Undos left pending by a crash run when the next run starts.
-- **Env values and Secret values never leave the MCP servers:** tools return names and sources only, and event messages are redacted. A canary value planted in the lab is checked by unit tests.
+- **Env values and Secret values never leave the servers:** tools return names and sources only, and event messages are redacted. A canary value planted in the lab is checked by unit tests.
 
 ## Measuring and judging
 
-- **k6** runs inside the probe pod at a constant arrival rate, so it works on any cluster with no operator. Results are counted by the second users arrived.
+- **k6** runs inside the `load-runner` pod at a constant arrival rate, so it works on any cluster with no operator. Results are counted by the second users arrived.
 - **Steady check:** before every experiment, every second of every journey must be steady, or the check waits and tries again. A system that never gets steady is `not_run`: nothing is changed and nothing is counted.
 - **The judge** gives every second a status against the steady state (`.` ok, `s` slow, `x` failed, `_` no data). It learns the application's own noise during the run, from the seconds before each action, and calls a phase degraded only when that noise would make it with a chance under 0.5%: too many bad seconds in a row, in a 10 second window, or in the whole phase. A single bad second is never a finding.
 
@@ -169,10 +170,10 @@ Every experiment is stored as a chunk built by code from its data, so the model 
 
 ## What the chart installs (`charts/chaos-agent`)
 
-- The three MCP servers, on a Chainguard Python image with no shell, scanned, signed and shipped with an SBOM and provenance.
+- The two HTTP servers (FastAPI), `cluster-api` and `load-runner`, on a Chainguard Python image with no shell, scanned, signed and shipped with an SBOM and provenance.
 - The orchestrator as a CronJob that stays suspended: one run is one Job, with no Kubernetes access of its own.
 - Postgres with pgvector: runs, every step (the audit log and the checkpoint), the undo log, the measurements and the memory.
-- Not installed by the chart: Chaos Mesh, a prerequisite only for faults (`mcp.levels.disrupt.faults`, off by default).
+- Not installed by the chart: Chaos Mesh, a prerequisite only for faults (`servers.levels.disrupt.faults`, off by default).
 - Optionally, a Grafana dashboard and a Postgres datasource for the customer's Grafana sidecars: the current experiment and what is changed in the cluster now, what the agent says and does, every second of every journey as the judge sees it, every verdict, the run's summary finding by finding and compared across runs, what memory holds, coverage by workload and kind of change, the model's tokens and cost, and every earlier run.
 
 ## The lab (`lab/`)
@@ -191,7 +192,7 @@ The agent is scored against the ground truth beside a random baseline with its o
 
 ## CI (`.github/workflows/ci.yaml`)
 
-On every change: ruff, the unit tests of the servers, the orchestrator and the eval, helm lint and kubeconform, a check that the chart refuses unsafe values, an install on kind with a type check of every admission policy, and the MCP image built, scanned with Trivy, pushed to GHCR with its SBOM and provenance.
+On every change: ruff, the unit tests of the servers, the orchestrator and the eval, helm lint and kubeconform, a check that the chart refuses unsafe values, an install on kind with a type check of every admission policy, and the servers image built, scanned with Trivy, pushed to GHCR with its SBOM and provenance.
 
 ## Decisions
 

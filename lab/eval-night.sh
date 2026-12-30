@@ -71,8 +71,6 @@ SONNET="claude-sonnet-5-5"
 SEEDS="1 2 3"
 HARDENED_SEEDS="1 2 3"
 BANK_SEEDS="1 2"
-# The observe server lab/dev.sh runs for the runs without a model reads both apps.
-export ALLOWED_NAMESPACES="$NAMESPACE,$BANK_NAMESPACE"
 DEADLINE="${DEADLINE:-08:00}"
 FINISH_MIN="${FINISH_MIN:-15}"          # switching back, the memory and the scores
 WATCH_UNTIL="${WATCH_UNTIL:-01:00}"
@@ -86,7 +84,7 @@ POLL_S="${POLL_S:-15}"                  # how often a model run's Job is checked
 STAMP="${STAMP:-$(date +%Y%m%d_%H%M)}"
 LOG_DIR="${LOG_DIR:-$HOME/chaos-night/$STAMP}"
 # The lab's scripts run the code from this folder with the packages of .venv (made once:
-# python3 -m venv .venv && .venv/bin/pip install kubernetes mcp 'psycopg[binary]' pyyaml pgvector).
+# python3 -m venv .venv && .venv/bin/pip install kubernetes httpx2 'psycopg[binary]' pyyaml pgvector).
 PYTHON="${PYTHON:-$( [ -x "$REPO_DIR/.venv/bin/python" ] && echo "$REPO_DIR/.venv/bin/python" || echo python3 )}"
 export PYTHON
 PYTHON_SCORE="$REPO_DIR/.venv/bin/python"
@@ -479,8 +477,8 @@ check() {
   need [ "$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get cronjob "$RELEASE-orchestrator" -o json \
     | jq '[.spec.jobTemplate.spec.template.spec.containers[0].env[] | select(.name == "CHAOS_MODEL")] | length')" = "1" ]
   need [ -z "$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get jobs -o json | jq -r '.items[] | select((.status.active // 0) > 0) | .metadata.name')" ]
-  # Every part of the product is up: the three servers and Postgres.
-  need kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" rollout status deploy "$RELEASE-mcp-observe" "$RELEASE-mcp-probe" "$RELEASE-mcp-disrupt" --timeout=30s
+  # Every part of the product is up: both tool servers and Postgres.
+  need kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" rollout status deploy "$RELEASE-cluster-api" "$RELEASE-load-runner" --timeout=30s
   need kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" rollout status statefulset "$RELEASE-postgresql" --timeout=30s
   # The orchestrator image is on the control-plane, where the Job runs. containerd names an image loaded
   # without a registry docker.io/library/<name>, so any tag ending in /<image> is the same image.
@@ -488,16 +486,16 @@ check() {
   image="$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get cronjob "$RELEASE-orchestrator" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')"
   need sh -c "docker exec chaos-lab-control-plane crictl images -o json | jq -e --arg i '$image' '[.images[].repoTags[]] | any(. == \$i or endswith(\"/\" + \$i))'"
   need sql "SELECT 1"
-  # Chaos Mesh, and the disrupt server offering faults (mcp.levels.disrupt.faults in the chart values).
+  # Chaos Mesh, and cluster-api offering faults (servers.levels.disrupt.faults in the chart values).
   for crd in networkchaos stresschaos podchaos timechaos; do need kubectl --context "$CONTEXT" get crd "$crd.chaos-mesh.org"; done
-  need [ "$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get deploy "$RELEASE-mcp-disrupt" -o json \
+  need [ "$(kubectl --context "$CONTEXT" -n "$SYSTEM_NAMESPACE" get deploy "$RELEASE-cluster-api" -o json \
     | jq -r '.spec.template.spec.containers[0].env[] | select(.name == "FAULTS") | .value')" = "true" ]
   need [ "$(pending_undos)" = "0" ]
   need [ "$(sql "SELECT count(*) FROM runs WHERE status = 'running'")" = "0" ]
   # Going back to the weak app removes the hardened fields only if the app was applied with kubectl apply.
   need [ -n "$(kubectl --context "$CONTEXT" -n "$NAMESPACE" get deployment frontend -o jsonpath='{.metadata.annotations.kubectl\.kubernetes\.io/last-applied-configuration}')" ]
   need kubectl --context "$CONTEXT" apply -k "$HARDENED" --dry-run=server
-  need "$PYTHON" -c "import kubernetes, mcp, psycopg, yaml"
+  need "$PYTHON" -c "import kubernetes, httpx2, psycopg, yaml"
   need "$PYTHON_SCORE" -c "import psycopg, yaml"
   need [ -f "$HARDENED_TRUTH" ]
   need [ -f "$BANK_TRUTH" ]

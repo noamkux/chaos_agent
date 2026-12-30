@@ -6,8 +6,7 @@ from kubernetes import client, config, dynamic
 from kubernetes.client.exceptions import ApiException
 from kubernetes.dynamic.resource import ResourceList
 
-from mcp.server.mcpserver.exceptions import ToolError
-from scope import check_scope
+from scope import ToolError, check_scope
 
 try:
     config.load_incluster_config()

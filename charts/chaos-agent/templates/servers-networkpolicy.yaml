@@ -1,0 +1,22 @@
+{{- /* Only the orchestrator's pods may reach the tool servers. Enforced by the cluster's network plugin;
+one that does not support NetworkPolicy ignores it, and the token still stands. */ -}}
+{{- if .Values.servers.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-servers
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: servers
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: orchestrator
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - port: {{ .Values.servers.port }}
+{{- end }}

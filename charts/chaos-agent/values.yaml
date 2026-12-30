@@ -19,14 +19,23 @@ postgresql:
   nodeSelector: {}
   tolerations: []
 
-mcp:
+# The two HTTP servers the orchestrator works through: cluster-api (observe and disrupt: reads and changes
+# the cluster) and load-runner (probe: k6). Same image.
+servers:
   image:
-    repository: chaos-agent-mcp
+    repository: chaos-agent-servers
     tag: ""
     pullPolicy: IfNotPresent
-  # Namespaces the MCP servers may read and act on. Required: the servers refuse every other namespace.
+  # Namespaces the servers may read and act on. Required: the servers refuse every other namespace.
   allowedNamespaces: []
   port: 8081
+  # The token every call to the servers must carry. Empty: the chart makes one. A Secret with the key token
+  # otherwise, which GitOps tools need: they render the chart without the cluster.
+  auth:
+    existingSecret: ""
+  # Only the orchestrator's pods may reach the servers, where the cluster's network plugin enforces it.
+  networkPolicy:
+    enabled: true
   levels:
     observe:
       enabled: false
@@ -68,7 +77,7 @@ orchestrator:
     tag: ""
     pullPolicy: IfNotPresent
   model: claude-sonnet-5-5
-  # The namespace of the application under test: one of mcp.allowedNamespaces and of the RoE's scope.
+  # The namespace of the application under test: one of servers.allowedNamespaces and of the RoE's scope.
   namespace: ""
   # A ConfigMap with two keys, roe.yaml and target.yaml, made from files kept in git, for example:
   #   kubectl create configmap shop-inputs --from-file=roe.yaml --from-file=target.yaml

@@ -24,7 +24,7 @@ A record is never deleted. When a decision changes, a new record supersedes it, 
 | # | Decision | Status |
 |---|---|---|
 | [0007](#adr-0007) | The agent loop is written on the Claude API, without an agent framework | Accepted |
-| [0008](#adr-0008) | One MCP server codebase, deployed once per level, each with its own ServiceAccount | Accepted |
+| [0008](#adr-0008) | One MCP server codebase, deployed once per level, each with its own ServiceAccount | Superseded by 0042 |
 | [0009](#adr-0009) | observe, probe and disrupt are permission boundaries, not "AI or not" | Accepted |
 | [0010](#adr-0010) | The orchestrator calls every MCP tool; the model's only tool is run_experiment | Accepted |
 | [0011](#adr-0011) | Collection, tools, safety and judging are deterministic; the agent plans and interprets | Accepted |
@@ -73,6 +73,7 @@ A record is never deleted. When a decision changes, a new record supersedes it, 
 | [0039](#adr-0039) | The orchestrator ships in the chart as a CronJob of runs, with no Kubernetes access, its inputs from a ConfigMap and its API key from the customer's Secret | Accepted |
 | [0040](#adr-0040) | A live Grafana dashboard read straight from Postgres, shipped by the chart for the customer's Grafana sidecar | Accepted |
 | [0041](#adr-0041) | The lab runs on one EC2 instance, the same kind lab as on the laptop, brought up with Terraform | Accepted |
+| [0042](#adr-0042) | Two plain HTTP servers instead of three MCP servers: cluster-api and load-runner | Accepted |
 
 
 ---
@@ -176,8 +177,8 @@ Option 2. Concretely:
 
 ### In the code
 - `orchestrator/config.py`: `load_target` and `load_roe`, the only way the application and the rules enter a run.
-- `servers/mcp/k8s.py`: `namespaced_kinds` and `listable_kinds` (every kind the API server lists).
-- `servers/mcp/probe.py`: `service_url` (`.svc` addressing).
+- `servers/k8s.py`: `namespaced_kinds` and `listable_kinds` (every kind the API server lists).
+- `servers/probe.py`: `service_url` (`.svc` addressing).
 - `lab/apps/boutique/target.yaml` and `lab/apps/boutique/roe.yaml`: the lab's inputs, kept outside the code.
 
 
@@ -253,7 +254,7 @@ Everything the agent needs in a cluster (the MCP servers, their permissions, the
 ### Decision
 Option 3. `charts/chaos-agent` holds everything in `chaos-system`. The lab installs it with `helm upgrade --install` and only its own values file, `lab/chaos-agent-values.yaml`, exactly as a customer would.
 
-What differs per customer is in the values: the namespaces the servers may touch (`mcp.allowedNamespaces`, required), which levels are deployed (`mcp.levels.*.enabled`), the probe's caps (`mcp.levels.probe.limits`), images, resources and placement. The chart refuses to render without `mcp.allowedNamespaces` or an image tag.
+What differs per customer is in the values: the namespaces the servers may touch (`servers.allowedNamespaces`, required), which levels are deployed (`servers.levels.*.enabled`), the probe's caps (`servers.levels.probe.limits`), images, resources and placement. The chart refuses to render without `servers.allowedNamespaces` or an image tag.
 
 ### Consequences
 - **Gains:** one artifact to install; the lab tests the real install path, so a broken template shows up in the lab first; `helm lint` and `helm template` can run in CI.
@@ -261,7 +262,7 @@ What differs per customer is in the values: the namespaces the servers may touch
 
 ### In the code
 - `charts/chaos-agent/values.yaml`: every setting a customer can change.
-- `charts/chaos-agent/templates/mcp.yaml`: the `fail` and `required` checks at the top.
+- `charts/chaos-agent/templates/servers.yaml`: the `fail` and `required` checks at the top.
 - `lab/up.sh`: step 5, the chart installed with `lab/chaos-agent-values.yaml`.
 
 
@@ -339,7 +340,7 @@ Option 2. `run_agent` calls `messages.create`, records the response and its toke
 
 ## ADR-0008: One MCP server codebase, deployed once per level, each with its own ServiceAccount
 
-**Status:** Accepted, 2026-11-25 (what the servers give, now that the model calls none of them, added 2026-11-28)
+**Status:** Superseded by ADR-0042, 2026-12-30 (what the servers give, now that the model calls none of them, added 2026-11-28)
 **Related:** ADR-0009 (levels are permission boundaries), ADR-0010 (orchestrator calls every tool), ADR-0016 (admission policy), ADR-0029 (env values), ADR-0033 (search_knowledge)
 
 ### Context
@@ -370,17 +371,17 @@ Since ADR-0010 the model's tools (`run_experiment`, and `search_knowledge` from 
 - **Sensitive values stay in the cluster.** Env values and Secrets are dropped inside the server, before anything is returned (ADR-0029); the orchestrator, Postgres and the model never see them.
 - **Running inside the cluster.** k6 sends traffic from the probe pod, on the cluster's network, to `frontend:80`, with no port-forward or Ingress; the orchestrator can run anywhere that reaches the servers (a laptop today, a Job or a hosted service later).
 
-The protocol itself adds a standard interface on top: a schema and a description per tool, tool discovery (`list_tools`), client libraries, servers that can be tested alone (`servers/mcp/tests/try_client.py`), and other clients (Claude Desktop, another agent) that can connect without our orchestrator.
+The protocol itself adds a standard interface on top: a schema and a description per tool, tool discovery (`list_tools`), client libraries, servers that can be tested alone (`servers/tests/try_server.py`), and other clients (Claude Desktop, another agent) that can connect without our orchestrator.
 
 **What is not used today:** a model calling MCP tools directly, the reason most projects choose MCP. The first three points above would hold with plain REST or gRPC as well; today MCP works as our RPC.
 
 **Where it pays off next:** read-only tools. A read tool changes nothing, so it can be offered to the model as it is, with the schema the server defines, through an allowlist of observe tools in the orchestrator, with no wrapper per tool; `inspect_workload` (events, pod status, rollout strategy and probes) is the first. Tools that change something stay behind `run_experiment`, where the orchestrator enforces the RoE. This follows the usual rule for agents: read tools freely, enforcement on what changes. To be recorded in ADR-0010 when it is built.
 
 ### In the code
-- `servers/mcp/server.py`: `LEVEL`, `TOOLS_BY_LEVEL`, the registration loop.
-- `charts/chaos-agent/templates/mcp.yaml`: one ServiceAccount, Deployment and Service per enabled level.
-- `charts/chaos-agent/templates/mcp-rbac.yaml` and `_helpers.tpl` (`chaos-agent.mcp.rules`): the Role per level per namespace.
-- `orchestrator/mcp_client.py`: `SERVERS`, one address per level.
+- `servers/server.py`: `LEVEL`, `TOOLS_BY_LEVEL`, the registration loop.
+- `charts/chaos-agent/templates/servers.yaml`: one ServiceAccount, Deployment and Service per enabled level.
+- `charts/chaos-agent/templates/servers-rbac.yaml` and `_helpers.tpl` (`chaos-agent.servers.rules`): the Role per level per namespace.
+- `orchestrator/tools_client.py`: `SERVERS`, one address per level.
 
 
 ---
@@ -412,7 +413,7 @@ The model can work at every level: at observe it reasons over the facts; at disr
 - **Trade-offs:** a run at observe level has little for the model to do since the catalog was removed (ADR-0014); in practice runs are at disrupt.
 
 ### In the code
-- `orchestrator/mcp_client.py`: `ALLOWED_LEVELS`, `load_tools`.
+- `orchestrator/tools_client.py`: `ALLOWED_LEVELS`, `load_tools`.
 - `orchestrator/config.py`: `LEVELS` and the `max_level` check in `load_roe`.
 - `orchestrator/agent/loop.py`: `can_experiment = runner.EXPERIMENT_TOOLS <= server_tools` in `run_agent`.
 
@@ -446,9 +447,9 @@ Option 3.
 - **Trade-offs:** the model cannot ask for a fact that discovery did not collect, or run an action the runner does not know. Every new kind of action (a node failure, a Chaos Mesh fault) needs runner code, not only a new server tool.
 
 ### In the code
-- `orchestrator/agent/loop.py`: `run_agent`, `internal`, `available`, and the `mcp_client.call_tool(conn, run_id, set(), ...)` branch for any other name.
+- `orchestrator/agent/loop.py`: `run_agent`, `internal`, `available`, and the `tools_client.call_tool(conn, run_id, set(), ...)` branch for any other name.
 - `orchestrator/experiments/runner.py`: `run_experiment_tool` (the schema the model sees), `run_experiment`, `EXPERIMENT_TOOLS`.
-- `orchestrator/mcp_client.py`: `call_tool`, the allowed-set check.
+- `orchestrator/tools_client.py`: `call_tool`, the allowed-set check.
 
 
 ---
@@ -530,10 +531,10 @@ And one more: should the orchestrator read the cluster directly, without an MCP 
 - **Trade-offs:** the prompt grows with the size of the namespace (a large application means a long inventory; no summarization yet). Facts are more tokens than booleans. Pod placement (which node and zone every pod runs on) was added on 2026-11-27 for node and zone failures (ADR-0030): `get_placement`, which needs a read-only ClusterRole on nodes, the only cluster-scoped read.
 
 ### In the code
-- `servers/mcp/k8s.py`: `SKIPPED_KINDS`, `namespaced_kinds`, `listable_kinds`, `get_inventory`, `get_workloads`, `CONTAINER_FIELDS`, `POD_FIELDS`, `env_facts`.
-- `servers/mcp/k8s.py`: `get_placement`, `node_facts`, `workload_of`, `ZONE_LABEL`.
+- `servers/k8s.py`: `SKIPPED_KINDS`, `namespaced_kinds`, `listable_kinds`, `get_inventory`, `get_workloads`, `CONTAINER_FIELDS`, `POD_FIELDS`, `env_facts`.
+- `servers/k8s.py`: `get_placement`, `node_facts`, `workload_of`, `ZONE_LABEL`.
 - `orchestrator/agent/loop.py`: `collect`, `discover_inventory`, `REQUIRED_KINDS`, `collect_workloads`, `collect_placement`, `format_placement`, and the field rules in `RUN_SECTION`.
-- `charts/chaos-agent/templates/mcp-rbac.yaml`: the observe `view` RoleBinding and the `-nodes` ClusterRole.
+- `charts/chaos-agent/templates/servers-rbac.yaml`: the observe `view` RoleBinding and the `-nodes` ClusterRole.
 
 
 ---
@@ -628,7 +629,7 @@ Details that make the generic tools safe:
 - **The undo before the fault:** the orchestrator chooses the fault's name (`chaos-fault-` and 12 hex digits) and writes its undo before creating it, as a snapshot is written before a patch (ADR-0017). Every fault carries the label `chaos-agent.io/fault`, `delete_fault` deletes nothing without it, and a fault already gone counts as done.
 - **A duration as a second undo:** every fault lasts `restore_after_s` and 30 s more, so Chaos Mesh stops it even if the orchestrator dies before its restore.
 - **`second_change`:** a second patch, pod deletion or fault, made right after the first and restored with it, in reverse order; if the second fails, the first is restored. A node failure cannot be combined. Failures in production come together, and two changes that each hold alone can break together.
-- **Turned on twice:** `faults: true` in the RoE for a run, and `mcp.levels.disrupt.faults` in the chart values for the cluster; with the second off, the server does not offer the fault tools at all.
+- **Turned on twice:** `faults: true` in the RoE for a run, and `servers.levels.disrupt.faults` in the chart values for the cluster; with the second off, the server does not offer the fault tools at all.
 - **Chaos Mesh is a prerequisite, not part of the chart:** it installs cluster-wide CRDs, webhooks and a privileged daemon on every node, a customer may already run it, and uninstalling the agent must not remove every chaos object in the cluster. When it is missing, `create_fault` says so.
 
 ### Consequences
@@ -636,9 +637,9 @@ Details that make the generic tools safe:
 - **Trade-offs:** a generic patch is harder to reason about than a named fault, so its safety rests on the denylist and the admission policy. A change to a pod template restarts every pod of the workload, so the rollout is part of every such experiment (stated in the prompt, ADR-0027). `delete_pod` and faults find pods only through `matchLabels`. Faults need Chaos Mesh, so a cluster that forbids privileged pods (GKE Autopilot, EKS on Fargate) keeps only patches, pod deletions and node failures. A fault is one of the kinds and parameters the server knows: a new kind of fault needs code, unlike a new patch.
 
 ### In the code
-- `servers/mcp/disrupt.py`: `patch_resource` (415 fallback, `resourceVersion` precondition, metadata rule), `delete_pod`; `FAULT_KINDS`, `PARAMS`, the caps, `fault_spec`, `pod_selector`, `create_fault`, `delete_fault`. `servers/mcp/server.py`: `FAULTS`.
+- `servers/disrupt.py`: `patch_resource` (415 fallback, `resourceVersion` precondition, metadata rule), `delete_pod`; `FAULT_KINDS`, `PARAMS`, the caps, `fault_spec`, `pod_selector`, `create_fault`, `delete_fault`. `servers/server.py`: `FAULTS`.
 - `orchestrator/experiments/runner.py`: `ACTIONS`, `COMBINABLE`, `FAULTS`, `FAULT_TEXT`, `SECOND_CHANGE_TEXT`, `check`, `check_change`, `make_change`, and step 3 of `run_experiment`.
-- `charts/chaos-agent/values.yaml`: `mcp.levels.disrupt.faults`; `templates/mcp-rbac.yaml`: the `-faults` Role.
+- `charts/chaos-agent/values.yaml`: `servers.levels.disrupt.faults`; `templates/servers-rbac.yaml`: the `-faults` Role.
 - `lab/chaos-mesh-values.yaml` and step 4d of `lab/up.sh`: Chaos Mesh in the lab, with `enableFilterNamespace` and the annotation in `lab/apps/*/namespace.yaml`.
 
 
@@ -672,17 +673,17 @@ How other tools handle it: Litmus gives each experiment its own minimal ServiceA
 - **Denied kinds:** Secrets, PersistentVolumeClaims, ServiceAccounts, Roles and RoleBindings. PVCs are data a snapshot cannot restore; the rest are credentials and permissions.
 - **Denied fields, at any depth of a patch:** `image`, `command`, `args`, `securityContext`, `serviceAccountName`, `serviceAccount`, `automountServiceAccountToken`, `hostNetwork`, `hostPID`, `hostIPC`, `volumes`. These do not break anything; they run other code or gain privileges, which is exploitation, not chaos. Resources, probes, env and everything else in a pod template stay open.
 - **RBAC:** `patch` and `update` on `*/*`, and `delete` on pods, only in the allowed namespaces. Reads through the built-in `view` ClusterRole, which excludes Secrets. With faults on (ADR-0015), `get`, `create` and `delete` on the four Chaos Mesh fault kinds, there too.
-- **Enforced twice:** `disrupt.py` refuses denied kinds and fields; the `mcp-disrupt-guard` ValidatingAdmissionPolicy denies the same, plus any CREATE or DELETE other than deleting pods, managing its own snapshot Secrets and, with faults on, creating and deleting its own faults, for the disrupt ServiceAccount only, with `failurePolicy: Fail`. No `chaos-mesh.org` object may be changed, since its selector chooses pods in any namespace and a Schedule or a Workflow creates faults of its own. A fault may be created only with the server's label, with `spec.selector.namespaces` (and that of `spec.target`) exactly its own namespace and no `pods` or `nodes` selector, and deleted only with the label. Tested: a replicas patch passes; image and hostNetwork changes are denied by the API server.
+- **Enforced twice:** `disrupt.py` refuses denied kinds and fields; the `cluster-api-guard` ValidatingAdmissionPolicy denies the same, plus any CREATE or DELETE other than deleting pods, managing its own snapshot Secrets and, with faults on, creating and deleting its own faults, for the disrupt ServiceAccount only, with `failurePolicy: Fail`. No `chaos-mesh.org` object may be changed, since its selector chooses pods in any namespace and a Schedule or a Workflow creates faults of its own. A fault may be created only with the server's label, with `spec.selector.namespaces` (and that of `spec.target`) exactly its own namespace and no `pods` or `nodes` selector, and deleted only with the label. Tested: a replicas patch passes; image and hostNetwork changes are denied by the API server.
 
 ### Consequences
 - **Gains:** the agent can change any kind, CRDs included; a bug in our code, or a call that bypasses the orchestrator, still cannot touch Secrets or change an image.
 - **Trade-offs:** RBAC alone looks broad (`*`), which can alarm a security review; the admission policy must be read alongside it. A CRD without the `view` aggregation label is not readable, so it cannot be snapshotted, so it cannot be changed; a customer can grant it in values. Requires Kubernetes 1.30 or later.
 
 ### In the code
-- `servers/mcp/disrupt.py`: `DENIED_KINDS`, `FORBIDDEN_FIELDS`, `resource_for`, `forbidden_fields`.
-- `charts/chaos-agent/templates/_helpers.tpl`: the disrupt rules in `chaos-agent.mcp.rules`, and `chaos-agent.mcp.podGuard`.
-- `charts/chaos-agent/templates/mcp-rbac.yaml`: the `view` RoleBinding.
-- `charts/chaos-agent/templates/mcp-admission-policy.yaml`: the policy and its binding.
+- `servers/disrupt.py`: `DENIED_KINDS`, `FORBIDDEN_FIELDS`, `resource_for`, `forbidden_fields`.
+- `charts/chaos-agent/templates/_helpers.tpl`: the disrupt rules in `chaos-agent.servers.rules`, and `chaos-agent.servers.podGuard`.
+- `charts/chaos-agent/templates/servers-rbac.yaml`: the `view` RoleBinding.
+- `charts/chaos-agent/templates/servers-admission-policy.yaml`: the policy and its binding.
 
 
 ---
@@ -721,10 +722,10 @@ Every patch must be undone after the experiment, even if the orchestrator crashe
 - **Trade-offs:** the disrupt ServiceAccount needs create, get and delete on Secrets in its own namespace, which the admission policy allows only there. A pending undo is only useful if something runs it: today that is manual, and ADR-0031 adds it on startup.
 
 ### In the code
-- `servers/mcp/disrupt.py`: `SNAPSHOT_NAMESPACE`, `SNAPSHOT_LABEL`, `clean`, `snapshot_resource`, `restore_snapshot`.
+- `servers/disrupt.py`: `SNAPSHOT_NAMESPACE`, `SNAPSHOT_LABEL`, `clean`, `snapshot_resource`, `restore_snapshot`.
 - `orchestrator/experiments/runner.py`: the patch branch of `run_experiment` (`db.add_undo` before `PATCH`, `db.finish_undo` after `RESTORE`, `RuntimeError` on a failed restore).
 - `orchestrator/storage/db.py`: `add_undo`, `finish_undo`; `orchestrator/storage/schema.sql`: `undo_actions`.
-- `charts/chaos-agent/templates/mcp-rbac.yaml`: the `-snapshots` Role.
+- `charts/chaos-agent/templates/servers-rbac.yaml`: the `-snapshots` Role.
 
 
 ---
@@ -825,7 +826,7 @@ Each is checked before a run starts; a malformed file stops the run with a messa
 ### In the code
 - `orchestrator/config.py`: `load_target`, `load_roe`, `ROE_DEFAULTS`, `MEASUREMENT_DEFAULTS`.
 - `lab/apps/boutique/target.yaml`, `lab/apps/boutique/roe.yaml`: the lab's two files, with comments for every setting.
-- `charts/chaos-agent/values.yaml`: `mcp.allowedNamespaces`, `mcp.levels`, `mcp.levels.probe.limits`.
+- `charts/chaos-agent/values.yaml`: `servers.allowedNamespaces`, `servers.levels`, `servers.levels.probe.limits`.
 
 
 ---
@@ -872,9 +873,9 @@ This matches how chaos tools measure steady state: Litmus's continuous httpProbe
 - **Trade-offs:** synthetic traffic, not real users. A `200` page that says "something went wrong" counts as success unless the step expects a text: the application team has to know what its success looks like. Response bodies are discarded to save memory, except for steps that look in one. One pod cannot generate heavy load: load experiments may need a Job or the operator later.
 
 ### In the code
-- `servers/mcp/probe.py`: `measure_journeys`, `run_k6`, `summarize`.
-- `servers/mcp/journeys.js`: `options.scenarios` (`constant-arrival-rate`, one per journey), `run`.
-- `servers/mcp/Dockerfile`: `COPY --from=k6`.
+- `servers/probe.py`: `measure_journeys`, `run_k6`, `summarize`.
+- `servers/journeys.js`: `options.scenarios` (`constant-arrival-rate`, one per journey), `run`.
+- `servers/Dockerfile`: `COPY --from=k6`.
 - `orchestrator/experiments/runner.py`: the background `measuring` task in `run_experiment`.
 
 
@@ -902,8 +903,8 @@ Option 2. `run` in `journeys.js` computes the arrival second from `exec.scenario
 - **Trade-offs:** the last seconds of a measurement fill in late (a user who arrived in the last second is still waiting). A user started just after the end can be tagged with a second past `measure_for_s`; the judge reads only `range(measure_for_s)`, so it is ignored (seen in the run of 2026-11-27).
 
 ### In the code
-- `servers/mcp/journeys.js`: `run`, the `second` tag.
-- `servers/mcp/probe.py`: `summarize`, bucketing by `tags["second"]`.
+- `servers/journeys.js`: `run`, the `second` tag.
+- `servers/probe.py`: `summarize`, bucketing by `tags["second"]`.
 - `orchestrator/experiments/judge.py`: `statuses_of`, `range(measurement["measure_for_s"])`.
 
 
@@ -1042,7 +1043,7 @@ Every timing and rate of a measurement was a constant in the code: the warm-up, 
 ### Decision
 Option 4.
 - **`target.yaml` gets an optional `measurement` section:** `new_users_per_second`, `fail_request_after_s`, `warmup_ignored_s`, `steady_check_s`, `steady_check_attempts`, `wait_between_steady_checks_s`, `measure_before_action_s` and `measure_after_restore_s`. Every setting has the old constant as its default, so a target without the section behaves as before. Unknown settings are rejected (a typo would otherwise be ignored silently), and two have minimums the judge needs: `steady_check_s` at least 5, `measure_before_action_s` at least 3.
-- **The chart sets four caps on the probe server,** `mcp.levels.probe.limits`, passed as environment variables: `LONGEST_K6_RUN_S`, `LONGEST_REQUEST_WAIT_S`, `MAX_NEW_USERS_PER_SECOND` and `MAX_CONCURRENT_USERS_PER_JOURNEY`. The server refuses any measurement over them.
+- **The chart sets four caps on the probe server,** `servers.levels.probe.limits`, passed as environment variables: `LONGEST_K6_RUN_S`, `LONGEST_REQUEST_WAIT_S`, `MAX_NEW_USERS_PER_SECOND` and `MAX_CONCURRENT_USERS_PER_JOURNEY`. The server refuses any measurement over them.
 - **The number of concurrent users is not a setting:** the probe computes it per journey as `new_users_per_second × fail_request_after_s × steps` (Little's law, the worst case where every step waits until it fails), capped by `MAX_CONCURRENT_USERS_PER_JOURNEY`.
 - **Names say what the value does and keep the unit suffix:** `fail_request_after_s`, not `timeout_s`; `measure_after_restore_s`, not `recovery_s`; `LONGEST_K6_RUN_S`, not `MAX_DURATION_S`. In the same change, `hold_s` became `restore_after_s` (and `max_hold_s` became `max_restore_after_s`), and `duration_s` became `measure_for_s`.
 
@@ -1054,9 +1055,9 @@ Option 4.
 ### In the code
 - `orchestrator/config.py`: `MEASUREMENT_DEFAULTS`, `MEASUREMENT_MINIMUMS`, and the `measurement` checks at the end of `load_target`.
 - `orchestrator/experiments/runner.py`: `run_experiment` (`settings = target["measurement"]`, `measure`) and `wait_for_steady`.
-- `servers/mcp/probe.py`: the caps at the top, `concurrent_users`, and the checks in `measure_journeys`.
-- `servers/mcp/journeys.js`: `options.scenarios` (`rate`, `duration`, `preAllocatedVUs`, `maxVUs`, `gracefulStop`) and the request `timeout` in `run`.
-- `charts/chaos-agent/values.yaml`: `mcp.levels.probe.limits`; `charts/chaos-agent/templates/mcp.yaml`: the `with $config.limits` env block.
+- `servers/probe.py`: the caps at the top, `concurrent_users`, and the checks in `measure_journeys`.
+- `servers/journeys.js`: `options.scenarios` (`rate`, `duration`, `preAllocatedVUs`, `maxVUs`, `gracefulStop`) and the request `timeout` in `run`.
+- `charts/chaos-agent/values.yaml`: `servers.levels.probe.limits`; `charts/chaos-agent/templates/servers.yaml`: the `with $config.limits` env block.
 - `lab/apps/boutique/target.yaml`: the `measurement` section, every setting with its default.
 
 ### Follow-ups
@@ -1131,9 +1132,9 @@ Option 2.
 - **Trade-offs:** updating a dependency means recompiling the lock file; updating a base image means a new digest. In the lab the image tag stays `dev` with a rollout restart, since every new tag on kind is another copy on every node of a small disk; CI builds by digest (ADR-0034).
 
 ### In the code
-- `servers/mcp/Dockerfile`, `servers/mcp/requirements.in`, `servers/mcp/requirements.txt`.
-- `charts/chaos-agent/templates/mcp.yaml`: the pod and container `securityContext`, the `/tmp` emptyDir.
-- `servers/mcp/probe.py`: the `env` passed to k6 in `run_k6`.
+- `servers/Dockerfile`, `servers/requirements.in`, `servers/requirements.txt`.
+- `charts/chaos-agent/templates/servers.yaml`: the pod and container `securityContext`, the `/tmp` emptyDir.
+- `servers/probe.py`: the `env` passed to k6 in `run_k6`.
 
 
 ---
@@ -1167,9 +1168,9 @@ Option 3.
 - **Not solved:** the canary is checked in tool output by a manual test, not yet across the database and reports in CI (ADR-0034).
 
 ### In the code
-- `servers/mcp/k8s.py`: `CONTAINER_FIELDS` (env left out on purpose), `env_facts`, `SKIPPED_KINDS` (Secrets).
-- `servers/mcp/disrupt.py`: `api_error`, the snapshot comment.
-- `servers/mcp/tests/try_client.py`: `CANARY` and the leak check.
+- `servers/k8s.py`: `CONTAINER_FIELDS` (env left out on purpose), `env_facts`, `SKIPPED_KINDS` (Secrets).
+- `servers/disrupt.py`: `api_error`, the snapshot comment.
+- `servers/tests/try_server.py`: `CANARY` and the leak check.
 - `lab/apps/boutique/patches/checkoutservice-secret-in-env.yaml`: the canary.
 
 
@@ -1208,7 +1209,7 @@ Every action so far works on objects in the tested namespaces. None of them test
 - **One action, `node_failure`,** with a `node` or a `zone` target and a `mode`:
   - `drain`: cordon, then evict through the Eviction API; a pod blocked by a PDB (429) is reported as `blocked_by_pdb`, not retried.
   - `lost`: cordon, then the `NoExecute` taint.
-- **`node_actions` in the RoE replaces `allow_node_actions`:** `none` (default), `scope_only` (drain only, evicting only pods in scope), `whole_node` (drain of every pod, and `lost`, which cannot be scoped). Not `off`: in YAML 1.1, which PyYAML and Helm read, an unquoted `off` is the boolean false. The chart has the same setting, `mcp.levels.disrupt.nodeActions`, which decides the RBAC and is passed to the server as `NODE_ACTIONS`; the server refuses what it does not allow.
+- **`node_actions` in the RoE replaces `allow_node_actions`:** `none` (default), `scope_only` (drain only, evicting only pods in scope), `whole_node` (drain of every pod, and `lost`, which cannot be scoped). Not `off`: in YAML 1.1, which PyYAML and Helm read, an unquoted `off` is the boolean false. The chart has the same setting, `servers.levels.disrupt.nodeActions`, which decides the RBAC and is passed to the server as `NODE_ACTIONS`; the server refuses what it does not allow.
 - **Recovery is counted from the action, not the restore:** the system must reschedule the pods elsewhere while the node is still down; that is what a node failure tests.
 - **Autoscalers:** with Karpenter or Cluster Autoscaler, evicted pods can stay Pending until a new node joins (about a minute for Karpenter, a few for Cluster Autoscaler). The judge needs no knowledge of it: users fail while pods wait, and the timeline shows for how long. `max_restore_after_s` in the RoE and the agent's `restore_after_s` must leave time for it. An autoscaler can also remove the drained node before the restore: `restore_node` treats a 404 as done (`node_gone`), not as a failed restore.
 - **What the agent learns while it runs:** the runner reads the placement every 10 s during the experiment and returns only what changed, as `placement_events`: a node that joined or left, and every workload whose running or pending pods, or nodes, changed, with the seconds after the action. The full reads stay in the audit.
@@ -1224,8 +1225,8 @@ Every action so far works on objects in the tested namespaces. None of them test
 - **Not solved:** an ungraceful node death with the real detection delay (backlog, with AWS FIS). A watchdog that uncordons if the orchestrator dies and never comes back (backlog; ADR-0031 covers a restart).
 
 ### In the code
-- Built: the placement tool, `get_placement` in `servers/mcp/k8s.py`, with `collect_placement` in `orchestrator/agent/loop.py` and the observe `-nodes` ClusterRole in `charts/chaos-agent/templates/mcp-rbac.yaml`.
-- Built: the node tools in `servers/mcp/disrupt.py` (`NODE_ACTIONS`, `TAINT_PREFIX`, `LOST_TAINT`, `node_to_fail`, `cordon_node`, `taint_node_lost`, `evict_pods`, `restore_node`); `mcp.levels.disrupt.nodeActions` in `charts/chaos-agent/values.yaml`; the disrupt `-nodes` ClusterRole in `mcp-rbac.yaml`; `pods/eviction` in `_helpers.tpl`; `podEviction` and the node validation in `mcp-admission-policy.yaml`.
+- Built: the placement tool, `get_placement` in `servers/k8s.py`, with `collect_placement` in `orchestrator/agent/loop.py` and the observe `-nodes` ClusterRole in `charts/chaos-agent/templates/servers-rbac.yaml`.
+- Built: the node tools in `servers/disrupt.py` (`NODE_ACTIONS`, `TAINT_PREFIX`, `LOST_TAINT`, `node_to_fail`, `cordon_node`, `taint_node_lost`, `evict_pods`, `restore_node`); `servers.levels.disrupt.nodeActions` in `charts/chaos-agent/values.yaml`; the disrupt `-nodes` ClusterRole in `mcp-rbac.yaml`; `pods/eviction` in `_helpers.tpl`; `podEviction` and the node validation in `mcp-admission-policy.yaml`.
 - `orchestrator/experiments/node_failure.py`: `check`, `targets` (the guards), `merge`, `summary`, `changes` (the placement events), `POLL_S`.
 - `orchestrator/experiments/runner.py`: `node_failure` in `ACTIONS`, `NODE_FAILURE_TEXT`, `run_experiment_tool` (node, zone, mode), `check`, and in `run_experiment`: step 0 (the targets), the `node_failure` branch (undo per node, `roll_back`, `watch_placement`, restore).
 - `orchestrator/experiments/judge.py`: `judge(..., recover_from_restore)`.
@@ -1421,7 +1422,7 @@ Every change to the agent can break it in ways that only show up in a 20-minute 
 
 ### Decision
 Option 2 for what runs, and option 3 for the chart. One workflow, `ci`, on every push to `main` and every pull request, with `permissions: contents: read`, every action pinned to a commit SHA, `persist-credentials: false`, a timeout per job, and one run per ref at a time:
-- **`lint`:** ruff (`--select F`) on `orchestrator/` and `servers/mcp/`.
+- **`lint`:** ruff (`--select F`) on `orchestrator/` and `servers/`.
 - **`test-servers` and `test-orchestrator`:** the unit tests (pytest), each part on the Python it runs on: the MCP servers on 3.15, the version of their image, with their dependencies installed with `--require-hashes`; the orchestrator on 3.14, since onnxruntime (under fastembed, ADR-0033) has no 3.15 wheel yet (split 2026-11-28; to be joined again when it has one). The tests use their own fixtures, never the lab's files.
 - **`chart`:** Helm 4.3.2 (the version used locally).
   - `helm lint --strict` and `kubeconform -strict` on the chart rendered with `ci/all-levels-values.yaml` (every level on, `nodeActions: whole_node`, two namespaces). kubeconform is downloaded with its checksum checked.
@@ -1439,7 +1440,7 @@ Option 2 for what runs, and option 3 for the chart. One workflow, `ci`, on every
 ### In the code
 - `.github/workflows/ci.yaml`: the jobs `lint`, `test`, `chart` and `image`.
 - `charts/chaos-agent/ci/all-levels-values.yaml`: the values the chart is checked with.
-- `pytest.ini`, `orchestrator/tests/unit/`, `servers/mcp/tests/unit/`.
+- `pytest.ini`, `orchestrator/tests/unit/`, `servers/tests/unit/`.
 
 
 ---
@@ -1558,8 +1559,8 @@ Option 4 and option 2.
 - **Not solved:** an old digest could in principle be removed from Chainguard's registry; the build would then fail loudly with `manifest unknown`.
 
 ### In the code
-- `servers/mcp/Dockerfile`: the two stages, the venv without pip, `ENTRYPOINT`.
-- `charts/chaos-agent/templates/mcp.yaml`: `runAsUser` and `runAsGroup` 65532.
+- `servers/Dockerfile`: the two stages, the venv without pip, `ENTRYPOINT`.
+- `charts/chaos-agent/templates/servers.yaml`: `runAsUser` and `runAsGroup` 65532.
 - `.github/workflows/ci.yaml`: `python-version: "3.15"`, the `image` job.
 
 
@@ -1596,7 +1597,7 @@ Option 2, option 2 and option 3.
   - **rollout:** the update strategy (`maxSurge`, `maxUnavailable`, or a StatefulSet's or DaemonSet's update strategy), `minReadySeconds`, `progressDeadlineSeconds`, the replica counts of the status (updated, ready, available, unavailable), its conditions, and `generation` against `observedGeneration` (a rollout still in progress).
   - **pods:** every pod the workload owns, found by the owner chain already used by `get_placement`: node, phase, ready, restarts per container, and the last terminated state (reason, exit code, finished at).
   - **events:** the 30 most recent of the last `since_s` seconds (default 600; events are kept for about an hour), on the workload, its ReplicaSets and its pods: time, type, reason, object, count and message.
-- **Passed through:** `READ_TOOLS` in the orchestrator lists the observe tools the model may call directly; their schemas come from the server; calls go through `mcp_client.call_tool` with that allowlist and the RoE's scope, and are recorded as steps. Tools that change anything stay behind `run_experiment`.
+- **Passed through:** `READ_TOOLS` in the orchestrator lists the observe tools the model may call directly; their schemas come from the server; calls go through `tools_client.call_tool` with that allowlist and the RoE's scope, and are recorded as steps. Tools that change anything stay behind `run_experiment`.
 - **Redaction, inside the server, before anything is returned:**
   - **Exec probes:** an `Unhealthy` event of a container whose probe is `exec` keeps its reason and the probe's type, and its message is replaced by `message withheld (exec probe output)`.
   - **Env literals:** every literal env value of the workload's containers is read inside the function only to be searched for, and replaced by `[redacted]` wherever it appears in a message. The values are never returned.
@@ -1611,10 +1612,10 @@ Option 2, option 2 and option 3.
 - **Not solved:** values from Secrets and from files the container reads are unknown to the server, so a message other than an exec probe's that carries one is only cut, not redacted; such messages are rare, since the remaining events are templates of Kubernetes components. Pattern-based redaction (gitleaks or similar) is required before any tool returns pod logs, which are application output by nature.
 
 ### In the code
-- `servers/mcp/k8s.py`: `inspect_workload`, `literal_env_values`, `exec_probe_containers`, `redact`, `event_message`, `event_matches`, `rollout_facts`, `pod_state`.
-- `servers/mcp/server.py`: `TOOLS_BY_LEVEL`.
+- `servers/k8s.py`: `inspect_workload`, `literal_env_values`, `exec_probe_containers`, `redact`, `event_message`, `event_matches`, `rollout_facts`, `pod_state`.
+- `servers/server.py`: `TOOLS_BY_LEVEL`.
 - `orchestrator/agent/loop.py`: `READ_TOOLS`, the prompt.
-- `servers/mcp/tests/unit/test_inspect.py`: the canary in event messages, exec probes, deleted pods, container messages.
+- `servers/tests/unit/test_inspect.py`: the canary in event messages, exec probes, deleted pods, container messages.
 - `.github/workflows/ci.yaml`: the `kubectl auth can-i` step.
 
 
@@ -1647,12 +1648,12 @@ Until now the chart installed Postgres and the MCP servers, and the orchestrator
 ### Decision
 Option 3, option 2 and option 2.
 - **The CronJob:** `concurrencyPolicy: Forbid`; `backoffLimit: 0`, since a retried run would run experiments again on its own; `activeDeadlineSeconds` (default 3600); finished Jobs kept a day. Pinned like the MCP servers by `nodeSelector` and `tolerations`; the disrupt server already refuses to fail a node that runs the chaos agent.
-- **No Kubernetes access at all:** its own ServiceAccount with `automountServiceAccountToken: false`. It reaches the cluster only through the MCP servers (`MCP_<LEVEL>_URL`, the servers' Services), Postgres through its Service, and Claude with the key from the Secret.
-- **Checked when the chart renders:** an image tag, a namespace that is one of `mcp.allowedNamespaces`, the inputs ConfigMap, the Secret, observe enabled (every run starts from discovery) and Postgres enabled.
+- **No Kubernetes access at all:** its own ServiceAccount with `automountServiceAccountToken: false`. It reaches the cluster only through the MCP servers (`CLUSTER_API_URL` and `LOAD_RUNNER_URL`, their Services), Postgres through its Service, and Claude with the key from the Secret.
+- **Checked when the chart renders:** an image tag, a namespace that is one of `servers.allowedNamespaces`, the inputs ConfigMap, the Secret, observe enabled (every run starts from discovery) and Postgres enabled.
 - **`main.py`,** the Job's entry point: everything from the environment (`ROE_FILE`, `TARGET_FILE`, `TARGET_NAMESPACE`, `CHAOS_MODEL`, `PG*`); the inputs checked before anything is recorded (exit 2); a run that cannot take the namespace's lock is not started (exit 2); SIGTERM, which Kubernetes sends at the deadline, and Ctrl+C mark the run aborted (exit 130), and its pending undos run when the next run starts (ADR-0031). This also ends the stale `running` row a Ctrl+C left before.
 - **The image:** Python 3.14 slim, multi-stage with a venv without pip like ADR-0037; not Chainguard, since onnxruntime has no 3.15 wheel. The embedding model is downloaded at build time and `HF_HUB_OFFLINE=1` is set, so an air-gapped cluster runs and no run waits for a download. User 65532, like the MCP image; read-only root filesystem, `HOME=/tmp` on an emptyDir.
 - **`max_model_rounds` in the RoE** replaces the constant `MAX_ITERATIONS` (ADR-0020).
-- **In the lab:** `lab/dev.sh load mcp|orchestrator` builds an image and loads it into the control-plane only, then removes the untagged copies earlier loads left (they had filled the disk); `lab/run-agent.sh` makes the inputs ConfigMap and the Secret (the key read without echo and passed through stdin, never on a command line), starts a Job, optionally with another model, and follows its logs.
+- **In the lab:** `lab/dev.sh load servers|orchestrator` builds an image and loads it into the control-plane only, then removes the untagged copies earlier loads left (they had filled the disk); `lab/run-agent.sh` makes the inputs ConfigMap and the Secret (the key read without echo and passed through stdin, never on a command line), starts a Job, optionally with another model, and follows its logs.
 
 ### Consequences
 - **Gains:** the chart is the whole product: installed, it runs. A compromised orchestrator has no Kubernetes credentials. Inputs stay in their owners' files; the key never passes through Helm.
@@ -1661,7 +1662,7 @@ Option 3, option 2 and option 2.
 
 ### In the code
 - `charts/chaos-agent/templates/orchestrator.yaml`, `values.yaml` (`orchestrator`), `ci/all-levels-values.yaml`.
-- `orchestrator/main.py`, `orchestrator/Dockerfile`, `orchestrator/mcp_client.py` (`SERVERS` from env), `orchestrator/config.py` (`max_model_rounds`).
+- `orchestrator/main.py`, `orchestrator/Dockerfile`, `orchestrator/tools_client.py` (`SERVERS` from env), `orchestrator/config.py` (`max_model_rounds`).
 - `lab/chaos-agent-values.yaml`, `lab/dev.sh` (`load`), `lab/run-agent.sh`.
 
 
@@ -1746,6 +1747,48 @@ Option 2, in `infra/lab-ec2`:
 - `infra/lab-ec2/user-data.sh`: what the machine gets on its first boot.
 - `infra/lab-ec2/allow-my-ip.sh`: the SSH rules.
 - `lab/remote.sh`: sync, shell, grafana, night, logs, stop and start, from the laptop.
+
+
+---
+
+<a id="adr-0042"></a>
+
+## ADR-0042: Two plain HTTP servers instead of three MCP servers: cluster-api and load-runner
+
+**Status:** Accepted, 2026-12-30
+**Supersedes:** ADR-0008 (an MCP server per level)
+**Related:** ADR-0009 (levels), ADR-0010 (the orchestrator calls every tool), ADR-0016 (admission policy), ADR-0021 (k6 in a pod), ADR-0038 (inspect_workload)
+
+Older records say MCP servers, observe server, probe server and disrupt server: observe and disrupt are `cluster-api` now, probe is `load-runner`.
+
+### Context
+MCP lets a model discover tools and choose among them. Here the orchestrator calls every tool in a fixed order, and the model picks only one read tool, `inspect_workload`, whose schema the Claude API takes from us anyway. ADR-0008 already noted that MCP worked as our RPC. It cost 15 more packages in an image that can change the cluster. And the servers had no authentication: any pod that reached the disrupt Service could call `patch_resource`. Two questions: which protocol, and how many servers.
+
+### Options
+**The protocol:** MCP, or plain HTTP with JSON.
+
+**The servers:**
+1. **Three, one per level.** A read tool never runs with write permissions; three pods for one client.
+2. **One.** The least to run. But k6 shares the pod with the code that restores what an experiment changed: load that takes the pod over its memory limit kills both, and the application stays broken until the next run.
+3. **Two:** `cluster-api` (observe and disrupt, short calls to the Kubernetes API) and `load-runner` (probe, k6).
+
+### Decision
+Plain HTTP, option 3.
+- **`servers/server.py`** (FastAPI), one image, started by `ROLE`: `GET /tools` lists the tools with their JSON schemas, made from the functions' type hints; `POST /tools/{name}` runs one, with its arguments checked against the same hints. A refusal is 400, bad arguments 422, an unknown tool 404.
+- **Levels stay** (ADR-0009): a tool's name still starts with its level, so the RoE, the audit, the dashboard and pending undos of earlier runs work unchanged. `cluster-api` serves disrupt tools, and gets their RBAC, only with `servers.levels.disrupt.enabled`.
+- **A token on every call,** from a Secret the chart makes (or `servers.auth.existingSecret`); a server without one does not start.
+- **A NetworkPolicy** lets only the orchestrator's pods reach the servers.
+- **The admission policy** is bound to `cluster-api`'s ServiceAccount.
+
+### Consequences
+- **Gains:** a protocol anyone can call with curl; two pods; 48 packages in the image became 35; the servers are closed to the rest of the cluster; load experiments can grow without risking the restore.
+- **Trade-offs:** when disrupt is on, a bug in a read tool runs with write permissions; RBAC and the admission policy still bound it. One shared token, not an identity per caller. Clusters whose network plugin ignores NetworkPolicy have only the token. HTTP inside the cluster is not encrypted.
+- **Not solved:** MCP is still the right protocol at the edge, for an assistant that starts a run and asks about its findings.
+
+### In the code
+- `servers/server.py`: `TOOLS_BY_LEVEL`, `tools_of`, `check_token`, `call_tool`; `servers/scope.py`: `ToolError`.
+- `orchestrator/tools_client.py`: `SERVERS`, `load_tools`, `call_tool`.
+- `charts/chaos-agent/templates/`: `servers.yaml`, `servers-rbac.yaml`, `servers-token.yaml`, `servers-networkpolicy.yaml`, `servers-admission-policy.yaml`.
 
 
 ---

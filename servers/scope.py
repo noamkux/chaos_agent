@@ -4,9 +4,11 @@ is the same name space the agent want to work on"""
 
 import os
 
-from mcp.server.mcpserver.exceptions import ToolError
-
 ALLOWED_NAMESPACES = set(os.environ["ALLOWED_NAMESPACES"].split(","))
+
+
+class ToolError(Exception):
+    """A tool refused a call or could not do it; its message goes back to the orchestrator."""
 
 
 def check_scope(namespace):

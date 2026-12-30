@@ -1,40 +1,34 @@
 #!/usr/bin/env bash
 # Runs everything a local orchestrator run needs, in the background, from one terminal:
-# port-forwards to Postgres (5432), the probe server (8082) and the disrupt server (8083), and the
-# observe server from the source on this machine (8081). Restarts all of them on every "up", so a
-# port-forward left behind by a restarted pod, or an observe server running old code, cannot linger.
+# port-forwards to Postgres (5432), cluster-api (8081) and load-runner (8082). Restarts all of them on
+# every "up", so a port-forward left behind by a restarted pod cannot linger. The servers run the code of
+# the image in the cluster: after a change to servers/, "load servers" and restart their Deployments.
 #
 # Usage:
 #   lab/dev.sh up        start (or restart) everything, then check every server's tools
 #   lab/dev.sh status    show what listens and which tools each server exposes
 #   lab/dev.sh down      stop everything
-#   eval "$(lab/dev.sh env)"   set the PG* variables for the orchestrator in this shell
-#   lab/dev.sh load mcp|orchestrator   build an image as :dev and load it into the cluster's
+#   eval "$(lab/dev.sh env)"   set PG* and SERVERS_TOKEN for the orchestrator in this shell
+#   lab/dev.sh load servers|orchestrator   build an image as :dev and load it into the cluster's
 #                        control-plane only (where the chart runs it), then remove the untagged copies
 #                        that every earlier load left behind (import-*), which filled the disk before
 #
-# Settings: NAMESPACE (chaos-system), RELEASE (chaos-agent), ALLOWED_NAMESPACES (boutique),
-# PYTHON (.venv/bin/python if there is one, else python3). Logs go to $LOG_DIR (/tmp/chaos-agent-dev).
+# Settings: NAMESPACE (chaos-system), RELEASE (chaos-agent). Logs go to $LOG_DIR (/tmp/chaos-agent-dev).
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAMESPACE="${NAMESPACE:-chaos-system}"
 RELEASE="${RELEASE:-chaos-agent}"
-ALLOWED_NAMESPACES="${ALLOWED_NAMESPACES:-boutique}"
-# The lab's scripts run the code from this folder with the packages of .venv (made once:
-# python3 -m venv .venv && .venv/bin/pip install kubernetes mcp 'psycopg[binary]' pyyaml pgvector).
-PYTHON="${PYTHON:-$( [ -x "$REPO_DIR/.venv/bin/python" ] && echo "$REPO_DIR/.venv/bin/python" || echo python3 )}"
 CLUSTER="${CLUSTER:-chaos-lab}"
 LOG_DIR="${LOG_DIR:-/tmp/chaos-agent-dev}"
 
 # name, local port, Service, Service port
 FORWARDS=(
   "postgres 5432 $RELEASE-postgresql 5432"
-  "probe 8082 $RELEASE-mcp-probe 8081"
-  "disrupt 8083 $RELEASE-mcp-disrupt 8081"
+  "cluster-api 8081 $RELEASE-cluster-api 8081"
+  "load-runner 8082 $RELEASE-load-runner 8081"
 )
-OBSERVE_PORT=8081
-PORTS=(5432 8082 8083 "$OBSERVE_PORT")
+PORTS=(5432 8081 8082)
 
 # The pid of whatever listens on a local port, or nothing. Never fails: with set -e and pipefail, a
 # grep that finds nothing would otherwise stop the whole script without a word.
@@ -65,42 +59,39 @@ wait_for_port() {
   return 1
 }
 
-# Every MCP server's tools, so a server running old code shows at once.
+# The token every call to the servers carries, read from the cluster and never written to a file.
+servers_token() {
+  kubectl -n "$NAMESPACE" get secret "$RELEASE-servers-token" -o jsonpath='{.data.token}' | base64 -d
+}
+
+# Every server's tools, so a server running old code shows at once.
 show_tools() {
-  (cd "$REPO_DIR/servers/mcp" && "$PYTHON" - <<'PY'
-import asyncio
-from mcp import Client
-
-async def main():
-    for level, port in [("observe", 8081), ("probe", 8082), ("disrupt", 8083)]:
-        try:
-            async with Client(f"http://127.0.0.1:{port}/mcp") as client:
-                tools = sorted(t.name for t in (await client.list_tools()).tools)
-            print(f"{level:8} {port}: {', '.join(tools)}")
-        except Exception as error:
-            print(f"{level:8} {port}: NOT REACHABLE ({type(error).__name__})")
-
-asyncio.run(main())
-PY
-  )
+  local forward name port tools
+  for forward in "${FORWARDS[@]:1}"; do
+    read -r name port _ _ <<< "$forward"
+    # The header goes through stdin, so the token is never on a command line.
+    if tools="$(printf 'Authorization: Bearer %s' "$(servers_token)" \
+        | curl -fsS --max-time 10 -H @- "http://127.0.0.1:$port/tools" | jq -r '[.[].name] | sort | join(", ")')"; then
+      printf '%-12s %s: %s\n' "$name" "$port" "$tools"
+    else
+      printf '%-12s %s: NOT REACHABLE\n' "$name" "$port"
+    fi
+  done
 }
 
 up() {
   mkdir -p "$LOG_DIR"
   stop_all
-  kubectl -n "$NAMESPACE" rollout status deploy "$RELEASE-mcp-probe" "$RELEASE-mcp-disrupt" --timeout=120s >/dev/null
+  kubectl -n "$NAMESPACE" rollout status deploy "$RELEASE-cluster-api" "$RELEASE-load-runner" --timeout=120s >/dev/null
   for forward in "${FORWARDS[@]}"; do
     read -r name port service service_port <<< "$forward"
     nohup kubectl -n "$NAMESPACE" port-forward "svc/$service" "$port:$service_port" \
       > "$LOG_DIR/$name.log" 2>&1 &
   done
-  (cd "$REPO_DIR/servers/mcp" && LEVEL=observe ALLOWED_NAMESPACES="$ALLOWED_NAMESPACES" PORT="$OBSERVE_PORT" \
-    nohup "$PYTHON" server.py > "$LOG_DIR/observe.log" 2>&1 &)
   for forward in "${FORWARDS[@]}"; do
     read -r name port _ _ <<< "$forward"
     wait_for_port "$port" "$name"
   done
-  wait_for_port "$OBSERVE_PORT" observe
   echo "everything is up; logs in $LOG_DIR"
   show_tools
 }
@@ -116,12 +107,12 @@ status() {
 load_image() {
   local image dir
   case "${1:-}" in
-    mcp) image=chaos-agent-mcp:dev dir="$REPO_DIR/servers/mcp" ;;
+    servers) image=chaos-agent-servers:dev dir="$REPO_DIR/servers" ;;
     orchestrator) image=chaos-agent-orchestrator:dev dir="$REPO_DIR/orchestrator" ;;
-    *) echo "usage: $0 load mcp|orchestrator" >&2; exit 2 ;;
+    *) echo "usage: $0 load servers|orchestrator" >&2; exit 2 ;;
   esac
   docker build -t "$image" "$dir"
-  # Only the control-plane: the chart pins the MCP servers and the orchestrator there, and every node
+  # Only the control-plane: the chart pins the servers and the orchestrator there, and every node
   # that gets a copy is one more copy on the same small disk.
   kind load docker-image "$image" --name "$CLUSTER" --nodes "$CLUSTER-control-plane"
   docker exec "$CLUSTER-control-plane" sh -c \
@@ -135,10 +126,10 @@ load_image() {
 }
 
 env_vars() {
-  # The password is read from the cluster on every call and never written to a file.
+  # The password and the token are read from the cluster on every call and never written to a file.
   local password
   password="$(kubectl -n "$NAMESPACE" get secret "$RELEASE-postgresql" -o jsonpath='{.data.password}' | base64 -d)"
-  printf 'export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=chaos PGUSER=chaos PGPASSWORD=%q\n' "$password"
+  printf 'export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=chaos PGUSER=chaos PGPASSWORD=%q SERVERS_TOKEN=%q\n' "$password" "$(servers_token)"
 }
 
 case "${1:-}" in
@@ -147,5 +138,5 @@ case "${1:-}" in
   down) stop_all ;;
   env) env_vars ;;
   load) load_image "${2:-}" ;;
-  *) echo "usage: $0 up | status | down | env | load mcp|orchestrator" >&2; exit 2 ;;
+  *) echo "usage: $0 up | status | down | env | load servers|orchestrator" >&2; exit 2 ;;
 esac

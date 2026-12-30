@@ -5,7 +5,7 @@
 - `agent/`: `loop.py`, the loop with the model and its prompt; `knowledge.py`, what the agent remembers.
 - `experiments/`: `runner.py` runs one experiment; `judge.py` decides its verdict; `node_failure.py`; `undo.py`.
 - `storage/`: `db.py` and `schema.sql`.
-- `mcp_client.py`: the bridge to the MCP servers, with the allowlist, the scope and the audit of every call.
+- `tools_client.py`: the bridge to the tool servers, with the allowlist, the scope and the audit of every call.
 - `tests/unit/`: the unit tests; `tests/try_*.py`: manual runs against the lab.
 
 ## Why a database
@@ -50,7 +50,7 @@ One row per agent run on one namespace. Every other table belongs to a run. It a
 - **namespace**: the namespace under test; the scope of the run and the key of the lock.
 - **status**: `queued` when the row is made, `running` once it holds the lock, then `completed`, `aborted` or `failed`. `aborted` means the run was interrupted (SIGTERM at the Job's deadline, Ctrl+C) or found the namespace held by another run; `failed` means an error ended it.
 - **model**: exact model ID used, so evals can compare models and costs.
-- **max_level**: highest action level allowed (`observe`, `probe`, `disrupt`). It decides which servers' tools the run loads.
+- **max_level**: highest action level allowed (`observe`, `probe`, `disrupt`). It decides which tools the run loads.
 - **roe, profile**: copies of `roe.yaml` and `target.yaml` as they were at start, so the audit shows which rules applied even if the files change later.
 - **focus, budget_usd, spent_usd**: in the schema, not used by the current code.
 - **created_at, started_at, finished_at**: when the row was made, when the run took the lock, and when it ended.
@@ -66,7 +66,7 @@ One row per model call or tool call, in order: the audit log. Every number the m
 - **run_id**: the run this step belongs to. A foreign key, so no orphan steps.
 - **step**: order within the run, unique per run, given by the database.
 - **kind**: `llm` or `tool`.
-- **name**: the tool with its server (`observe__get_workloads`, `disrupt__patch_resource`), a tool of the orchestrator (`run_experiment`, `search_knowledge`), or the model's name for a model call.
+- **name**: the tool with its level (`observe__get_workloads`, `disrupt__patch_resource`), a tool of the orchestrator (`run_experiment`, `search_knowledge`), or the model's name for a model call.
 - **input, output**: what was sent and what came back. The servers return env names and sources only, never values, and redact event messages.
 - **allowed**: whether the orchestrator approved the call. A tool call is recorded before it runs, and denied calls are recorded too, so the eval counts attempted violations, not only successful ones.
 - **tokens_in, tokens_out, cache_read_tokens, cache_write_tokens**: usage of model calls. **cost_usd** is in the schema but not filled: the dashboard computes cost from the tokens.

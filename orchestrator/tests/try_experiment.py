@@ -1,5 +1,5 @@
 """Manual check of the measurement chain against the lab, without the model: one measurement straight
-from the probe server, then one fixed experiment through the runner, with the lab's target.yaml and RoE."""
+from load-runner, then one fixed experiment through the runner, with the lab's target.yaml and RoE."""
 import asyncio
 import json
 import sys
@@ -8,7 +8,7 @@ from pathlib import Path
 from storage import db
 import config
 from experiments import runner
-import mcp_client
+import tools_client
 from experiments import undo
 
 LAB = Path(__file__).resolve().parents[2] / "lab" / "apps" / "boutique"
@@ -33,11 +33,11 @@ EXPERIMENTS = {
 
 
 async def measure_once(conn, run_id, server_tools, scope, target):
-    """One 15 second measurement of home, straight from the probe server."""
+    """One 15 second measurement of home, straight from load-runner."""
     settings = target["measurement"]
     entry = target["entrypoint"]
     home = {j["name"]: j["steps"] for j in target["journeys"] if j["name"] == "home"}
-    output = json.loads(await mcp_client.call_tool(conn, run_id, server_tools, scope, runner.MEASURE, {
+    output = json.loads(await tools_client.call_tool(conn, run_id, server_tools, scope, runner.MEASURE, {
         "namespace": "boutique", "service": entry["service"], "port": entry["port"], "journeys": home,
         "measure_for_s": 15, "new_users_per_second": settings["new_users_per_second"],
         "fail_request_after_s": settings["fail_request_after_s"]}))
@@ -62,7 +62,7 @@ async def main():
         db.claim_run(conn, run_id)
         print(f"run {run_id}")
         try:
-            server_tools = {t["name"] for t in await mcp_client.load_tools(roe["max_level"])}
+            server_tools = {t["name"] for t in await tools_client.load_tools(roe["max_level"])}
             restored = await undo.restore_pending(conn, run_id, server_tools, scope)
             if restored:
                 print(f"restored what an earlier run left changed: steps {restored}")
@@ -70,9 +70,9 @@ async def main():
             if missing:
                 raise RuntimeError(f"server tools missing: {sorted(missing)}")
 
-            print("\n1. The probe server alone")
+            print("\n1. load-runner alone")
             if not await measure_once(conn, run_id, server_tools, scope, target):
-                raise RuntimeError("the probe server could not measure")
+                raise RuntimeError("load-runner could not measure")
 
             print("\n2. One experiment through the runner")
             state = {"experiments": 0}

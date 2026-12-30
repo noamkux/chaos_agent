@@ -1,5 +1,5 @@
 """Lets the server's modules be imported with no cluster. k8s.py loads a kubeconfig the moment it is
-imported, and scope.py reads ALLOWED_NAMESPACES: both get test values here, before any test module
+imported, scope.py reads ALLOWED_NAMESPACES and server.py its ROLE and token: all get test values here, before any test module
 imports them. The kubeconfig points at nothing; a test that reaches the API by mistake fails to connect,
 and never touches a real cluster, even on a laptop whose own kubeconfig is set.
 The dynamic client asks the API server what it serves the moment it is created, in k8s.py; here it is
@@ -23,6 +23,8 @@ _file.close()
 os.environ["KUBECONFIG"] = _file.name
 os.environ.pop("KUBERNETES_SERVICE_HOST", None)
 os.environ["ALLOWED_NAMESPACES"] = "shop"
+os.environ["ROLE"] = "cluster-api"
+os.environ["SERVERS_TOKEN"] = "test-token"
 
 from kubernetes import dynamic  # noqa: E402
 

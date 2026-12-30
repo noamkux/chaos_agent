@@ -7,7 +7,7 @@
 #   lab/remote.sh status          the instance's state and address, and whether it runs the code on
 #                                 origin/main (and whether this laptop has commits not pushed yet)
 #   lab/remote.sh sync            git pull there, then rebuild only what changed since the last sync:
-#                                 servers/mcp/ loads the MCP image and restarts its servers,
+#                                 servers/ loads the servers' image and restarts its servers,
 #                                 orchestrator/ loads its image, the chart, the apps or up.sh run up.sh
 #   lab/remote.sh shell           SSH there, with Grafana's port 3000 forwarded
 #   lab/remote.sh grafana         Grafana on http://localhost:3000 until Ctrl+C
@@ -108,31 +108,31 @@ fi
 if [[ -n "$last" ]] && git cat-file -e "$last^{commit}" 2>/dev/null; then
   changed="$(git diff --name-only "$last" "$head")"
 else
-  changed="$(printf '%s\n' servers/mcp/ orchestrator/ charts/)"
+  changed="$(printf '%s\n' servers/ orchestrator/ charts/)"
 fi
 
-mcp=false; orchestrator=false; up=false
-grep -q '^servers/mcp/' <<<"$changed" && mcp=true
+servers=false; orchestrator=false; up=false
+grep -q '^servers/' <<<"$changed" && servers=true
 grep -q '^orchestrator/' <<<"$changed" && orchestrator=true
 # An app's target.yaml, roe.yaml and ground_truth.yaml are read by the runs and the eval, never applied
 # to the cluster, so a change to them alone needs no up.sh.
 grep -vE '^lab/apps/[^/]+/(target|roe|ground_truth)\.yaml$' <<<"$changed" \
   | grep -qE '^(charts/|lab/apps/|lab/[^/]*-values\.yaml$|lab/kind-config\.yaml$|lab/up\.sh$)' && up=true
 
-if $mcp; then lab/dev.sh load mcp; fi
+if $servers; then lab/dev.sh load servers; fi
 if $orchestrator; then lab/dev.sh load orchestrator; fi
 if $up; then lab/up.sh; fi
-if $mcp; then
-  for deploy in $(kubectl -n chaos-system get deploy -o name | grep -- '-mcp-'); do
+if $servers; then
+  for deploy in $(kubectl -n chaos-system get deploy -o name | grep -E -- '-(cluster-api|load-runner)$'); do
     kubectl -n chaos-system rollout restart "$deploy"
   done
-  for deploy in $(kubectl -n chaos-system get deploy -o name | grep -- '-mcp-'); do
+  for deploy in $(kubectl -n chaos-system get deploy -o name | grep -E -- '-(cluster-api|load-runner)$'); do
     kubectl -n chaos-system rollout status "$deploy" --timeout=180s
   done
 fi
 
 echo "$head" > ~/.chaos-lab-synced
-echo "synced to $(git log --oneline -1) (mcp: $mcp, orchestrator: $orchestrator, up.sh: $up)"
+echo "synced to $(git log --oneline -1) (servers: $servers, orchestrator: $orchestrator, up.sh: $up)"
 REMOTE
 }
 

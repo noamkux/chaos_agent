@@ -29,7 +29,7 @@ Each has the two inputs the agent reads, `target.yaml` and `roe.yaml`, and an an
 | `eval-night.sh` | The overnight eval: `check`, `run`, `sonnet`, `score` ([eval/README.md](../eval/README.md)) |
 | `demo.sh` | One experiment the dashboard shows in about three minutes: CPU stress in currencyservice under load |
 | `check-faults.sh` | Checks that every kind of Chaos Mesh fault really acts, in about 3 minutes |
-| `dev.sh` | Port-forwards for running the orchestrator from the laptop, and `load mcp\|orchestrator` to build an image into the cluster |
+| `dev.sh` | Port-forwards for running the orchestrator from the laptop, and `load servers\|orchestrator` to build an image into the cluster |
 | `dependency-check.sh` | The first manual experiment: each Boutique dependency scaled to 0 in turn |
 
 ## Installing kind on Ubuntu

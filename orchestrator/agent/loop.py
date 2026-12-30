@@ -7,7 +7,7 @@ from agent import knowledge
 from experiments import node_failure
 from experiments import runner
 from storage import db
-import mcp_client
+import tools_client
 from experiments import undo
 
 from anthropic import AsyncAnthropic
@@ -96,7 +96,7 @@ async def collect(conn, run_id, allowed, scope, name):
     contents = {}
     steps = []
     for namespace in scope:
-        output = json.loads(await mcp_client.call_tool(conn, run_id, allowed, scope, name, {"namespace": namespace}))
+        output = json.loads(await tools_client.call_tool(conn, run_id, allowed, scope, name, {"namespace": namespace}))
         steps.append(output["step"])
         if output["is_error"]:
             raise RuntimeError(f"{name} failed in {namespace}: {output['content']}")
@@ -104,7 +104,7 @@ async def collect(conn, run_id, allowed, scope, name):
     return contents, steps
 
 async def discover_inventory(conn, run_id, allowed, scope):
-    """Ask the observe server which objects exist in the scope."""
+    """Ask cluster-api which objects exist in the scope."""
     contents, steps = await collect(conn, run_id, allowed, scope, INVENTORY_TOOL)
     inventory = {}
     unreadable = {}
@@ -119,14 +119,14 @@ async def discover_inventory(conn, run_id, allowed, scope):
     return inventory, unreadable, steps
 
 async def collect_workloads(conn, run_id, allowed, scope):
-    """Ask the observe server for the facts of every workload in the scope."""
+    """Ask cluster-api for the facts of every workload in the scope."""
     contents, steps = await collect(conn, run_id, allowed, scope, WORKLOADS_TOOL)
     workloads = [{"namespace": namespace, **workload}
-                 for namespace, content in contents.items() for workload in content["result"]]
+                 for namespace, content in contents.items() for workload in content]
     return workloads, steps
 
 async def collect_placement(conn, run_id, allowed, scope):
-    """Ask the observe server where the pods of every workload in the scope run."""
+    """Ask cluster-api where the pods of every workload in the scope run."""
     contents, steps = await collect(conn, run_id, allowed, scope, PLACEMENT_TOOL)
     nodes, workloads, unreadable = {}, [], None
     for namespace, content in contents.items():
@@ -204,7 +204,7 @@ async def run_agent(conn, run_id, model, roe, target, namespace, task):
     max_level = roe["max_level"]
     scope = roe["scope"]["namespaces"]
     # Every server tool this run's level allows. Only the orchestrator calls them.
-    loaded = await mcp_client.load_tools(max_level)
+    loaded = await tools_client.load_tools(max_level)
     server_tools = {t["name"] for t in loaded}
     # Before anything else: undo what an earlier run left changed.
     await undo.restore_pending(conn, run_id, server_tools, scope)
@@ -212,7 +212,7 @@ async def run_agent(conn, run_id, model, roe, target, namespace, task):
     workloads, workload_steps = await collect_workloads(conn, run_id, server_tools, scope)
     placement, placement_steps = await collect_placement(conn, run_id, server_tools, scope)
 
-    # The model never calls an MCP server itself: it plans, and the orchestrator's own tools carry
+    # The model never calls a tool that changes anything: it plans, and the orchestrator's own tools carry
     # the plan out under the RoE. Any server tool name the model invents is denied.
     state = {"experiments": 0}
     internal = {}
@@ -287,7 +287,7 @@ async def run_agent(conn, run_id, model, roe, target, namespace, task):
                     output = await internal[block.name](block.input)
                 else:
                     # A read tool runs through the allowlist and the run's scope; any other name is denied.
-                    output = await mcp_client.call_tool(conn, run_id, read_tools, scope, block.name, block.input)               
+                    output = await tools_client.call_tool(conn, run_id, read_tools, scope, block.name, block.input)               
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": output})
         messages.append({"role": "user", "content": results})
 

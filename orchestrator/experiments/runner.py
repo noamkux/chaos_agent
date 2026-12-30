@@ -9,7 +9,7 @@ from storage import db
 from experiments import judge
 from experiments import node_failure
 import config
-import mcp_client
+import tools_client
 
 RUN_EXPERIMENT_NAME = "run_experiment"
 ACTIONS = ["patch", "delete_pod", "node_failure", "fault"]
@@ -300,7 +300,7 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
                      if {p["type"] for p in parts} & {"patch", "fault", "node_failure"} else 0)
 
     async def call(name, call_args):
-        return json.loads(await mcp_client.call_tool(conn, run_id, server_tools, scope, name, call_args))
+        return json.loads(await tools_client.call_tool(conn, run_id, server_tools, scope, name, call_args))
 
     def measure(seconds):
         return call(MEASURE, {"namespace": namespace, "service": entry["service"], "port": entry["port"],
