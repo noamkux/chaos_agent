@@ -16,7 +16,7 @@ NODE_ACTIONS = ["none", "scope_only", "whole_node"]
 # The safe value of every optional RoE setting: an RoE that says nothing allows nothing extra.
 ROE_DEFAULTS = {"allow_write_journeys": False, "node_actions": "none", "faults": False,
                 "max_experiments": 10, "max_restore_after_s": 60, "protected_workloads": [],
-                "max_model_rounds": 30}
+                "max_model_rounds": 30, "max_load_users_per_second": 0}
 
 # Past this many rounds the conversation, sent again on every round, costs more than the rounds are worth.
 MAX_MODEL_ROUNDS_LIMIT = 100
@@ -25,6 +25,9 @@ MAX_MODEL_ROUNDS_LIMIT = 100
 MEASUREMENT_DEFAULTS = {"new_users_per_second": 2, "fail_request_after_s": 10, "warmup_ignored_s": 5,
                         "steady_check_s": 10, "steady_check_attempts": 4, "wait_between_steady_checks_s": 15,
                         "measure_before_action_s": 5, "measure_after_restore_s": 30}
+
+# What a load experiment needs to know. Without an expected peak, no load experiment is offered.
+LOAD_DEFAULTS = {"expected_peak_users_per_second": None, "step_s": 20}
 
 # Below these the judge has too few seconds to tell a steady system from noise.
 MEASUREMENT_MINIMUMS = {"steady_check_s": 5, "measure_before_action_s": 3}
@@ -61,6 +64,10 @@ def load_roe(path):
     for key in ("max_experiments", "max_restore_after_s", "max_model_rounds"):
         if not positive_int(roe[key]):
             raise ValueError(f"{path}: {key} must be a whole number above 0")
+    # 0 forbids load experiments, and any experiment above the normal rate.
+    if roe["max_load_users_per_second"] is False or (
+            roe["max_load_users_per_second"] != 0 and not positive_int(roe["max_load_users_per_second"])):
+        raise ValueError(f"{path}: max_load_users_per_second must be 0 or a whole number above 0")
     if roe["max_model_rounds"] > MAX_MODEL_ROUNDS_LIMIT:
         raise ValueError(f"{path}: max_model_rounds must be at most {MAX_MODEL_ROUNDS_LIMIT}")
     # No default: what the agent may not touch is the RoE owner's decision, and it must be made on purpose.
@@ -119,6 +126,15 @@ def load_target(path):
         if not positive_int(value) or value < minimum:
             raise ValueError(f"{path}: measurement.{key} must be a whole number of at least {minimum}")
     target["measurement"] = {**MEASUREMENT_DEFAULTS, **section}
+    load = target.get("load") or {}
+    if not isinstance(load, dict) or set(load) - set(LOAD_DEFAULTS):
+        raise ValueError(f"{path}: load takes only {', '.join(LOAD_DEFAULTS)}")
+    target["load"] = {**LOAD_DEFAULTS, **load}
+    peak = target["load"]["expected_peak_users_per_second"]
+    if peak is not None and not positive_int(peak):
+        raise ValueError(f"{path}: load.expected_peak_users_per_second must be a whole number above 0")
+    if not positive_int(target["load"]["step_s"]) or target["load"]["step_s"] < 10:
+        raise ValueError(f"{path}: load.step_s must be a whole number of at least 10")
     return target
 
 

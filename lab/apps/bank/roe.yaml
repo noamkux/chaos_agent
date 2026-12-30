@@ -25,6 +25,9 @@ max_experiments: 15
 # Rounds of the model in one run (experiments, searches, inspections): what a run may cost.
 max_model_rounds: 30
 max_restore_after_s: 120
+# The most new users a second the agent may send to every journey, in load experiments and in experiments
+# under load. 0, the default, allows none. The chart's own cap (servers.levels.probe.limits) still holds.
+max_load_users_per_second: 8
 
 # What the agent may never change, on top of what cluster-api always refuses (Secrets,
 # PersistentVolumeClaims, ServiceAccounts and RBAC). Required: write deny: [] to deny nothing more.

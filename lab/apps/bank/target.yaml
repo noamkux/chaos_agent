@@ -55,3 +55,7 @@ measurement:
   # journey, two logins a second in all. With four journeys (pay and deposit apart from session) the
   # steady check never passed: scattered seconds over 2 s on every journey, no failed request (run 67).
   new_users_per_second: 1
+
+# Logins a second are what cost here: 3 new users a second for both journeys are 6 bcrypt checks a second.
+load:
+  expected_peak_users_per_second: 3

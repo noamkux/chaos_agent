@@ -36,6 +36,8 @@ Method:
 - A change to a workload's pod template (resources, probes, env) restarts all of its pods: that rollout is part of what you measure.
 - When faults are offered, they are the events of a system that keeps running: a dependency slow or cut off for one caller (network delay, loss or partition with to), a process that crashes and restarts (pod container_kill), pods that stop answering and are not replaced (pod failure), load inside the pods (stress), a clock that is off (time). They change nothing in the workload, so they test it as it is: prefer them to a patch when the question is how the system behaves under the event, and keep patches for changes to the workload itself (replicas, probes, a rollout).
 - Start small and widen: one pod before all of them (pods: one), a moderate value before a severe one (300ms before 3s, 10% loss before 30%). Widen only when the smaller change held; when it broke, the smaller one is the finding. Running the severe value first spends the experiment that would have found where it starts to break.
+- When load is offered, run it once early: it shows whether the application holds its busiest hour, and how much more it takes. When it broke, inspect the workloads behind the journeys that broke first (restarts, OOM kills, probe failures) to name the one that gave way; if nothing shows it, say it is not known. Then run a fault that held at the normal rate again under more users (users_per_second), at a rate the load experiment held: many weaknesses show only when it is busy.
+- A limit above the expected peak is not a weakness: report it under what held, with the rate it broke at.
 - Failures in production often come together. Once single changes have held, combine two (second_change), such as a dependency slow while a pod of its caller restarts, to find what neither breaks alone.
 - Two changes together that break are a weakness of the combination only when each change alone held, in this run or in an earlier run you found with search_knowledge: cite the step of each alone beside the step of the combination. If one of them was not tested alone, the break may be that change alone: report it as unconfirmed, with the experiment that would tell them apart.
 - Read the timeline and the errors: how the journeys failed (timeouts or fast errors), for how long, and how fast they recovered.
@@ -169,7 +171,9 @@ def format_profile(target):
             f"{steady['success_rate']} and p95 at most {steady['p95_ms']} ms.\n"
             f"Measurement: {m['new_users_per_second']} new users per second for every journey; a request with "
             f"no answer after {m['fail_request_after_s']} s fails; {m['measure_before_action_s']} s are measured "
-            f"before the change and {m['measure_after_restore_s']} s after the restore.")
+            f"before the change and {m['measure_after_restore_s']} s after the restore.\n"
+            f"Expected peak: {target['load']['expected_peak_users_per_second'] or 'not written by the application team'}"
+            f"{' new users per second for every journey' if target['load']['expected_peak_users_per_second'] else ''}.")
 
 def format_rules(roe, can_experiment):
     """The Rules of Engagement for the prompt, so the model does not spend experiments that would be refused."""
@@ -180,6 +184,7 @@ def format_rules(roe, can_experiment):
             f"Journeys that write data: {'allowed' if roe['allow_write_journeys'] else 'not allowed'}.\n"
             f"Protected workloads, to measure and never change: {protected}.\n"
             f"Node failures (node_actions): {roe['node_actions']}.\n"
+            f"Highest rate (max_load_users_per_second): {roe['max_load_users_per_second'] or 'the normal one, no load'}.\n"
             f"Denied by the Rules of Engagement, never to be changed (an API group covers its subgroups): "
             f"{', '.join(roe['deny']) or 'nothing'}.\n"
             "Always refused: changes to Secrets, PersistentVolumeClaims, ServiceAccounts and RBAC, and to the "
@@ -224,8 +229,11 @@ async def run_agent(conn, run_id, model, roe, target, namespace, task):
         node_actions = roe["node_actions"] if node_failure.NODE_TOOLS <= server_tools else "none"
         # Faults need Chaos Mesh in the cluster, so the RoE turns them on (faults: true).
         faults = roe["faults"] and runner.FAULT_TOOLS <= server_tools
+        # Load only up to the RoE's rate, and only against a peak the application team wrote.
+        top = roe["max_load_users_per_second"]
+        peak = target["load"]["expected_peak_users_per_second"] if runner.load_allowed(roe, target) else None
         available.append(runner.run_experiment_tool(scope, [j["name"] for j in target["journeys"]], node_actions,
-                                                    faults))
+                                                    faults, top, peak))
     # What earlier runs on this application found (ADR-0033); offered at every level, since reading the
     # past changes nothing.
     workload_names = sorted({f"{w['kind']}/{w['name']}" for w in workloads})

@@ -47,6 +47,8 @@ def describe_action(action):
     if action.get("type") == "node_failure":
         where = f"zone {action['zone']}" if action.get("zone") else f"node {action.get('node')}"
         return f"node_failure ({action.get('mode', 'drain')}) of {where}"
+    if action.get("type") == "load":
+        return "load raised in steps on every journey"
     target = f"{action.get('kind')} {action.get('name')}"
     if action.get("type") == "patch":
         return f"patch of {target}: {json.dumps(action.get('patch'), sort_keys=True)}"
@@ -103,6 +105,12 @@ def experiment_chunks(run_id, namespace, steps):
                  f"Verdict: {verdict}."]
         if verdict == "inconclusive":
             lines.append(f"Reason: {result.get('reason')}.")
+        if action.get("type") == "load":
+            lines.append(f"New users a second per journey: held {result.get('held_users_per_second')}, "
+                         f"broke at {result.get('broke_at_users_per_second') or 'none tried'}, "
+                         f"expected peak {result.get('expected_peak_users_per_second')}.")
+        elif result.get("users_per_second"):
+            lines.append(f"Under load: {result['users_per_second']} new users a second per journey.")
         lines += journey_lines(result)
         workloads = sorted(set(affected_workloads(action, result)) | set(affected_workloads(second, result) if second else ()))
         if workloads:
@@ -200,15 +208,15 @@ def index_run(conn, run_id, embed=embed_passages):
 
 def search(conn, namespace, query, workload=None, embed=embed_query):
     """The SEARCH_LIMIT chunks closest in meaning to the query, only from this namespace. With a workload,
-    experiments must have touched it; summary sections always compete, by similarity alone, since their
-    workloads are not guessed from free text. Returns rows of {run_id, step, kind, content, distance}."""
+    experiments must have touched it; a chunk of no workload in particular (a summary section, a load
+    experiment) always competes, by similarity alone. Returns rows of {run_id, step, kind, content, distance}."""
     from pgvector.psycopg import register_vector
     register_vector(conn)
     rows = conn.execute(
         """
         SELECT run_id, step, kind, content, embedding <=> %s::vector AS distance
         FROM knowledge_chunks
-        WHERE namespace = %s AND (%s::text IS NULL OR workloads @> ARRAY[%s::text] OR kind = 'summary')
+        WHERE namespace = %s AND (%s::text IS NULL OR workloads @> ARRAY[%s::text] OR workloads = '{}')
         ORDER BY distance
         LIMIT %s
         """,
@@ -237,8 +245,8 @@ def search_tool(workload_names):
                           "description": "What you want to know, as a sentence, for example "
                                          "\"frontend outage when a zone is lost\"."},
                 "workload": {"type": "string", "enum": workload_names,
-                             "description": "Only experiments that touched this workload (summaries are "
-                                            "always searched). Leave it out to search everything."},
+                             "description": "Only experiments that touched this workload (summaries and load experiments are "
+                                            "and load experiments are always searched). Leave it out to search everything."},
             },
             "required": ["query"],
         },

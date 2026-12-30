@@ -13,6 +13,7 @@ It is built to work on any application on any cluster: everything specific to an
    - waits until every user journey is steady, measured with k6;
    - takes a snapshot of what will change and writes the undo to the database before acting;
    - acts: patches a resource (replicas, resources, probes, a rollout), deletes a pod, runs a Chaos Mesh fault in a workload's pods (network delay, loss or partition, CPU or memory stress, pod failure, a container kill, a clock offset), or fails a node or a zone (drain or lost); a second change can be made with the first and restored with it;
+   - or raises the load on every journey in steps, until one breaks or the highest allowed rate holds;
    - keeps measuring, restores the change after `restore_after_s`, and measures the recovery.
 4. **The judge decides** broke, withstood or inconclusive, in code, from the measurements. The model reads the verdict and a one-line timeline per journey, and chooses the next experiment.
 5. **The summary** lists confirmed weaknesses, each citing its steps. The run's experiments and summary are indexed into the memory for the next run.
@@ -143,8 +144,8 @@ A run stops on its own after its experiments, its model rounds (both in the RoE)
 
 ## Inputs, each with its owner
 
-- **`target.yaml`** (the application team): the user journeys k6 runs, the steady state (success rate and p95), and the measurement timings.
-- **`roe.yaml`** (security or operations): the namespaces in scope, the highest action level, node actions, faults, protected workloads, what may never be changed, and the limits per run (experiments, model rounds, restore time).
+- **`target.yaml`** (the application team): the user journeys k6 runs, the steady state (success rate and p95), the measurement timings, and the busiest hour the application should hold (`load.expected_peak_users_per_second`).
+- **`roe.yaml`** (security or operations): the namespaces in scope, the highest action level, node actions, faults, protected workloads, what may never be changed, and the limits per run (experiments, model rounds, restore time, the highest load).
 - **The chart values** (the cluster admin): which levels run, whether node actions and Chaos Mesh faults are allowed in the cluster, and caps load-runner enforces whatever a run asks for (longest k6 run, users per second, request timeout).
 
 ## Safety
@@ -162,6 +163,7 @@ A run stops on its own after its experiments, its model rounds (both in the RoE)
 
 - **k6** runs inside the `load-runner` pod at a constant arrival rate, so it works on any cluster with no operator. Results are counted by the second users arrived.
 - **Steady check:** before every experiment, every second of every journey must be steady, or the check waits and tries again. A system that never gets steady is `not_run`: nothing is changed and nothing is counted.
+- **Load:** off unless the RoE sets `max_load_users_per_second`. Every journey is raised together, doubling from the normal rate; breaking at or below the expected peak is a weakness, breaking above it is the application's limit. Any other experiment can also run under more traffic. To send more than 10 users a second per journey, raise `servers.levels.probe.limits` and load-runner's memory in the chart values.
 - **The judge** gives every second a status against the steady state (`.` ok, `s` slow, `x` failed, `_` no data). It learns the application's own noise during the run, from the seconds before each action, and calls a phase degraded only when that noise would make it with a chance under 0.5%: too many bad seconds in a row, in a 10 second window, or in the whole phase. A single bad second is never a finding.
 
 ## Memory
@@ -200,7 +202,6 @@ Every design decision, with the options and why: [`docs/architecture-decisions.m
 
 ## Backlog
 
-- A load experiment that raises the rate until something breaks.
 - A steady check that also compares with the system's own normal, not only with the steady state.
 - Attributing a broke to the environment from node CPU in Prometheus.
 - A role for every run level: observe as an assessment to approve before a disrupt run, probe as a load test.

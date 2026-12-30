@@ -81,7 +81,8 @@ def experiment(result):
               f"errors {compact(after.get('errors') or {})}")
         if facts.get("timeline"):
             print(f"    {dim}{facts['timeline']}{reset}")
-    for key in ("reason", "nodes", "evictions"):
+    for key in ("reason", "users_per_second", "held_users_per_second", "broke_at_users_per_second",
+                "expected_peak_users_per_second", "stopped", "nodes", "evictions"):
         if result.get(key):
             print(f"  {key}: {compact(result[key], 400)}")
     # An inconclusive verdict carries the seconds that were not steady instead of journeys.

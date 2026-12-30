@@ -44,6 +44,7 @@ def test_roe_defaults_allow_nothing_extra(tmp_path):
     assert roe["protected_workloads"] == []
     assert roe["max_experiments"] == 10
     assert roe["max_model_rounds"] == 30
+    assert roe["max_load_users_per_second"] == 0
 
 
 def test_roe_without_deny_is_refused(tmp_path):
@@ -64,6 +65,8 @@ def test_roe_without_deny_is_refused(tmp_path):
     ({"max_model_rounds": 0}, "max_model_rounds"),
     ({"max_model_rounds": 101}, "max_model_rounds must be at most 100"),
     ({"max_restore_after_s": True}, "max_restore_after_s"),
+    ({"max_load_users_per_second": -1}, "max_load_users_per_second"),
+    ({"max_load_users_per_second": False}, "max_load_users_per_second"),
     ({"deny": "argoproj.io"}, "deny must be a list"),
     ({"protected_workloads": [""]}, "protected_workloads"),
 ])
@@ -89,6 +92,20 @@ def test_target_without_measurement_gets_every_default():
     target = config.load_target(FIXTURES / "target.yaml")
     assert target["measurement"] == config.MEASUREMENT_DEFAULTS
     assert target["entrypoint"] == {"service": "web", "port": 8080}
+
+
+def test_target_without_load_expects_no_peak():
+    assert config.load_target(FIXTURES / "target.yaml")["load"] == {"expected_peak_users_per_second": None, "step_s": 20}
+
+
+@pytest.mark.parametrize("load, message", [
+    ({"expected_peak_rps": 50}, "load takes only"),
+    ({"expected_peak_users_per_second": 0}, "whole number above 0"),
+    ({"step_s": 5}, "at least 10"),
+])
+def test_malformed_load_is_refused(tmp_path, load, message):
+    with pytest.raises(ValueError, match=message):
+        config.load_target(write(tmp_path, "target.yaml", {**fixture_target(), "load": load}))
 
 
 def test_measurement_defaults_fill_what_is_left_out(tmp_path):

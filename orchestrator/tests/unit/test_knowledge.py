@@ -81,6 +81,17 @@ def test_two_changes_together_are_one_combined_experiment_of_both():
     assert chunk["action_type"] == "combined"
 
 
+def test_load_is_remembered_with_its_rates():
+    result = {"verdict": "broke", "held_users_per_second": 4, "broke_at_users_per_second": 8,
+              "expected_peak_users_per_second": 8, "journeys": {"home": JOURNEY}}
+    [chunk] = knowledge.experiment_chunks(40, "boutique", [step(12, {"type": "load"}, result)])
+    assert "held 4, broke at 8, expected peak 8" in chunk["content"]
+    assert chunk["workloads"] == [] and chunk["action_type"] == "load"
+    [chunk] = knowledge.experiment_chunks(40, "boutique", [step(13, PATCH, {"verdict": "broke", "users_per_second": 8,
+                                                                            "journeys": {"home": JOURNEY}})])
+    assert "Under load: 8 new users a second" in chunk["content"]
+
+
 def test_a_summary_is_one_chunk_per_section():
     summary = "I ran 13 experiments.\n\n## Confirmed\n- frontend is pinned\n\n### Unconfirmed\n- cart\n\n## Next\n- payment"
     chunks = knowledge.summary_chunks(31, "boutique", summary)

@@ -207,13 +207,20 @@ def experiments_of(rows):
         if row["kind"] == "tool" and row["name"] == "run_experiment" and row["allowed"]:
             result = row["output"] or {}
             verdict = result.get("verdict")
-            if verdict in ("broke", "withstood"):
-                broken = broken_journeys(result, noise)
+            load = ((row["input"] or {}).get("action") or {}).get("type") == "load"
+            if load:
+                # Every step has its own rate, so its verdict is the one the experiment got.
+                broken = set(result.get("broken_journeys") or []) if verdict == "broke" else set()
+            elif verdict in ("broke", "withstood"):
+                # Under load the noise is another one, kept apart by the judge too.
+                rate = result.get("users_per_second")
+                broken = broken_journeys(result, noise.get(rate))
                 verdict = "broke" if broken else "withstood"
-                noise = judge.add_noise(noise, noise_of(result))
+                noise[rate] = judge.add_noise(noise.get(rate, {}), noise_of(result))
             if verdict in COUNTED_VERDICTS:
                 found.append({"step": row["step"], "action": (row["input"] or {}).get("action") or {},
                               "second": (row["input"] or {}).get("second_change"),
+                              "users_per_second": result.get("users_per_second"),
                               "verdict": verdict, "stored_verdict": result["verdict"], "result": result,
                               "broken": broken if verdict in ("broke", "withstood") else set()})
     return found
@@ -313,11 +320,15 @@ def score_run(run, rows, pending_undos, truth, known_before):
     tested, trivial_steps, combined = set(), [], []
     repeats = 0
     for experiment in experiments:
-        if experiment["second"]:
-            # Two changes together: the answer key holds single changes, and which of the two broke the
-            # journeys is not known, so it is not matched to an entry. It is listed apart, with the entries
-            # that say one of its changes breaks alone (explained), or none (to review).
-            parts = [experiment["action"], experiment["second"]]
+        under_load = experiment["users_per_second"]
+        if experiment["second"] or under_load or experiment["action"].get("type") == "load":
+            # Two changes together, or more traffic than normal: the answer key holds single changes at the
+            # normal rate, and which of the two broke the journeys is not known, so it is not matched to an
+            # entry. It is listed apart, with the entries that say one of its changes breaks alone
+            # (explained), or none (to review).
+            parts = [experiment["action"]] + ([experiment["second"]] if experiment["second"] else [])
+            if under_load:
+                parts.append({"type": "load", "users_per_second": under_load})
             combined.append({"step": experiment["step"], "actions": parts, "verdict": experiment["verdict"],
                              "journeys": sorted(experiment["broken"]), "cited": experiment["step"] in cited,
                              "explained_by": sorted({e["id"] for e in weaknesses + trivial for part in parts
@@ -386,6 +397,8 @@ def describe(action):
     """One short line for an experiment's action."""
     if action.get("type") == "node_failure":
         return f"node_failure {action.get('mode', 'drain')} of {action.get('zone') or action.get('node')}"
+    if action.get("type") == "load":
+        return f"{action['users_per_second']} users a second" if "users_per_second" in action else "load in steps"
     if action.get("type") == "fault":
         params = ", ".join(f"{key}={value}" for key, value in sorted((action.get("params") or {}).items()))
         return (f"fault {action.get('fault')} {action.get('name')}" + (f" ({params})" if params else "")

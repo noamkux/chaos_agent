@@ -74,6 +74,7 @@ A record is never deleted. When a decision changes, a new record supersedes it, 
 | [0040](#adr-0040) | A live Grafana dashboard read straight from Postgres, shipped by the chart for the customer's Grafana sidecar | Accepted |
 | [0041](#adr-0041) | The lab runs on one EC2 instance, the same kind lab as on the laptop, brought up with Terraform | Accepted |
 | [0042](#adr-0042) | Two plain HTTP servers instead of three MCP servers: cluster-api and load-runner | Accepted |
+| [0043](#adr-0043) | Load experiments raise every journey together in steps, and are judged against the peak the application team expects | Accepted |
 
 
 ---
@@ -1789,6 +1790,43 @@ Plain HTTP, option 3.
 - `servers/server.py`: `TOOLS_BY_LEVEL`, `tools_of`, `check_token`, `call_tool`; `servers/scope.py`: `ToolError`.
 - `orchestrator/tools_client.py`: `SERVERS`, `load_tools`, `call_tool`.
 - `charts/chaos-agent/templates/`: `servers.yaml`, `servers-rbac.yaml`, `servers-token.yaml`, `servers-networkpolicy.yaml`, `servers-admission-policy.yaml`.
+
+
+---
+
+<a id="adr-0043"></a>
+
+## ADR-0043: Load experiments raise every journey together in steps, and are judged against the peak the application team expects
+
+**Status:** Accepted, 2026-12-30
+**Related:** ADR-0020 (owners of the inputs), ADR-0021 (k6), ADR-0023 (the judge), ADR-0036 (noise), ADR-0042 (load-runner)
+
+### Context
+Every experiment ran at the application's normal traffic, 2 new users a second in the lab, and the agent could not ask how much the application holds. Two weaknesses planted for load never showed at that rate; at 10 one of them did. Four questions: what is raised, how, what counts as a weakness, and who allows it.
+
+### Options
+**What is raised:** one journey at a time, which points at the journey that costs most, or all of them together, as at a busy hour, where they compete for the same services.
+
+**How:** one k6 run with a rising rate, which needs a new tool and a judge that knows the rate of every second; or one ordinary measurement per rate, judged like any other.
+
+**What counts:** any break, but every application breaks at some rate; or a break at or below an expected peak.
+
+### Decision
+- **A new experiment type, `load`:** every journey together, from the normal rate, doubled up to the highest rate the RoE allows, with the expected peak as a step of its own. It stops at the first rate that breaks a journey, then measures the normal rate, to see whether the system comes back.
+- **One `measure_journeys` call per rate,** judged by the judge's own rule and noise. No new server tool.
+- **The verdict:** `broke` at or below the peak, `withstood` when the peak held (with the rate that broke it, if one did), `inconclusive` when the peak was not reached, or when load-runner ran out of users while every answer was still good.
+- **Any other experiment can run under load** (`users_per_second`), steady check included, with its noise kept apart from the normal rate's.
+- **Owners:** the application team writes `load.expected_peak_users_per_second` in `target.yaml`; security or operations allow it with `max_load_users_per_second` in the RoE, 0 by default; the cluster admin caps it in the chart (`servers.levels.probe.limits`) and gives load-runner its own resources.
+
+### Consequences
+- **Gains:** the agent finds the limit of the application and whether it is above the busiest hour; faults can be tested when it is busy.
+- **Trade-offs:** the limit is known only between two steps (held 8, broke at 16). There is a short pause between rates, while k6 starts, so a slow build-up over minutes (a leak, a filling queue) may not show. One pod sends the load, so what it can send is bounded by its memory. A load experiment is one of the run's experiments, and takes a few minutes.
+- **Not solved:** which service gave way. The agent looks for restarts, OOM kills and probe failures; CPU throttling leaves no event. No load experiment is in the ground truth yet, so the eval lists one that broke as unknown.
+
+### In the code
+- `orchestrator/experiments/load.py`: `rates`, `run`, `verdict_of`.
+- `orchestrator/experiments/runner.py`: `load_allowed`, `load_journeys`, `check`, `users_per_second` in `run_experiment`.
+- `orchestrator/config.py`: `LOAD_DEFAULTS`, `max_load_users_per_second`.
 
 
 ---

@@ -47,6 +47,9 @@ servers:
         longestRequestWaitS: 30 # the most fail_request_after_s may be
         maxNewUsersPerSecond: 10 # per journey
         maxConcurrentUsersPerJourney: 50 # users in flight at once, per journey
+      # load-runner's own resources, instead of servers.resources. Raise the memory with the two caps
+      # above when load experiments are allowed: k6 holds every concurrent user in memory.
+      resources: {}
     disrupt:
       enabled: false
       # Node and zone failures. none; scope_only: cordon a node and evict only the pods in

@@ -7,12 +7,13 @@ import uuid
 
 from storage import db
 from experiments import judge
+from experiments import load
 from experiments import node_failure
 import config
 import tools_client
 
 RUN_EXPERIMENT_NAME = "run_experiment"
-ACTIONS = ["patch", "delete_pod", "node_failure", "fault"]
+ACTIONS = ["patch", "delete_pod", "node_failure", "fault", "load"]
 # What can be combined into one experiment (second_change): changes to workloads, not a node failure.
 COMBINABLE = ["patch", "delete_pod", "fault"]
 # The faults Chaos Mesh runs (ADR-0015), and the kind of object each is.
@@ -60,11 +61,32 @@ SECOND_CHANGE_TEXT = (
     "it once a single change has held, to find out whether two together break what each one alone does not.")
 
 
-def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=False):
+LOAD_TEXT = (
+    " load (nothing is changed: every journey the rules allow gets more and more new users, all of them at once "
+    "whatever you put in journeys, in steps from the normal rate up to {top} new users a second per journey, "
+    "stopping at the first step that breaks; then the normal rate again, to see whether it recovers. broke means "
+    "it broke at or below the expected peak of {peak}; withstood means it held the peak, and "
+    "broke_at_users_per_second is then its limit, above what is expected. In its timeline, | separates the rates).")
+UNDER_LOAD_TEXT = (
+    " users_per_second runs any other experiment under more traffic than normal, up to {top} new users a second per "
+    "journey: a pod lost at a busy hour. Use a rate a load experiment held, or a break may be the load's alone.")
+
+
+def load_allowed(roe, target):
+    """Whether a run may offer load experiments: the RoE allows a rate above the normal one, and the
+    application team wrote the peak it expects, without which a broken step says nothing. A peak below the
+    normal rate was already passed by every steady check, so there is nothing to test."""
+    normal, peak = target["measurement"]["new_users_per_second"], target["load"]["expected_peak_users_per_second"]
+    return roe["max_load_users_per_second"] > normal and peak is not None and peak >= normal
+
+
+def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=False, top=0, peak=None):
     """The run_experiment tool for one run, with the run's namespaces and the profile's journeys as enums.
     node_failure is offered only when the RoE allows node actions and the node tools are loaded; fault only
-    when the fault tools are loaded."""
-    actions = [a for a in ACTIONS if (a != "node_failure" or node_actions != "none") and (a != "fault" or faults)]
+    when the fault tools are loaded; load only with a peak, and users_per_second only with a top (the highest
+    rate the RoE allows, 0 for none)."""
+    actions = [a for a in ACTIONS if (a != "node_failure" or node_actions != "none") and (a != "fault" or faults)
+               and (a != "load" or (top and peak))]
     modes = node_failure.MODES if node_actions == "whole_node" else ["drain"]
     combinable = "patch, delete_pod or fault" if faults else "patch or delete_pod"
     return {
@@ -81,6 +103,8 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
             "restored after restore_after_s), delete_pod (one running pod of a workload; its controller replaces "
             "it, nothing is restored)" + (NODE_FAILURE_TEXT if node_actions != "none" else ".") +
             (FAULT_TEXT if faults else "") + SECOND_CHANGE_TEXT.format(types=combinable) +
+            (LOAD_TEXT.format(top=top, peak=peak) if "load" in actions else "") +
+            (UNDER_LOAD_TEXT.format(top=top) if top else "") +
             " The timeline has one character per second: . ok, s slow, x failed, "
             "_ no answer, | the action and the restore."
         ),
@@ -93,10 +117,10 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
                     "properties": {
                         "type": {"type": "string", "enum": actions},
                         "namespace": {"type": "string", "enum": namespaces,
-                                      "description": "For every action but node_failure."},
+                                      "description": "For every action but node_failure and load."},
                         "kind": {"type": "string",
-                                 "description": "For every action but node_failure: group/Kind, for example apps/Deployment."},
-                        "name": {"type": "string", "description": "For every action but node_failure: the workload."},
+                                 "description": "For every action but node_failure and load: group/Kind, for example apps/Deployment."},
+                        "name": {"type": "string", "description": "For every action but node_failure and load: the workload."},
                         "patch": {"type": "object", "description": "For type patch: the strategic merge patch."},
                         **({"fault": {"type": "string", "enum": list(FAULTS), "description": "For type fault."},
                             "params": {"type": "object", "description": "For type fault: the fault's parameters."},
@@ -115,6 +139,8 @@ def run_experiment_tool(namespaces, journey_names, node_actions="none", faults=F
                              "description": "The journeys to measure, from the profile."},
                 "restore_after_s": {"type": "integer",
                                     "description": "For patch and node_failure: seconds the change stays in place before it is restored."},
+                **({"users_per_second": {"type": "integer", "description": "Optional, for every type but load: new users a second per journey, instead of the normal rate."}}
+                   if top else {}),
             },
             "required": ["hypothesis", "action", "journeys"],
         },
@@ -133,6 +159,21 @@ def check(args, roe, target, done):
     if action.get("type") not in ACTIONS:
         return f"action.type must be one of {ACTIONS}"
     second = args.get("second_change")
+    normal, top = target["measurement"]["new_users_per_second"], roe["max_load_users_per_second"]
+    rate = args.get("users_per_second")
+    if action["type"] == "load":
+        if second or rate is not None:
+            return "a load experiment sets its own rates and takes no second_change and no users_per_second"
+        if not top:
+            return "load is not allowed by the Rules of Engagement"
+        if not load_allowed(roe, target):
+            return (f"load needs load.expected_peak_users_per_second in target.yaml, at least the normal rate "
+                    f"({normal}), and max_load_users_per_second ({top}) above it")
+        if not load_journeys(roe, target):
+            return "every journey writes data, which the Rules of Engagement do not allow"
+        return None
+    if rate is not None and (not config.positive_int(rate) or not normal <= rate <= max(normal, top)):
+        return f"users_per_second must be {normal} to {max(normal, top)}"
     if action["type"] == "node_failure":
         # Which nodes, and whether protected workloads run on them, is checked against the placement
         # in run_experiment, just before anything is touched.
@@ -160,6 +201,11 @@ def check(args, roe, target, done):
         if not config.positive_int(restore_after) or restore_after > roe["max_restore_after_s"]:
             return f"restore_after_s must be 1 to {roe['max_restore_after_s']}"
     return None
+
+
+def load_journeys(roe, target):
+    """The journeys a load experiment runs: all of them, except those that write data when the RoE forbids it."""
+    return [j["name"] for j in target["journeys"] if roe["allow_write_journeys"] or not j.get("writes")]
 
 
 def check_change(action, roe):
@@ -291,10 +337,16 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
 
     scope = roe["scope"]["namespaces"]
     action = args["action"]
-    journeys = {j["name"]: j["steps"] for j in target["journeys"] if j["name"] in args["journeys"]}
+    names = load_journeys(roe, target) if action["type"] == "load" else args["journeys"]
+    journeys = {j["name"]: j["steps"] for j in target["journeys"] if j["name"] in names}
     steady = target["steady_state"]
     entry = target["entrypoint"]
     settings = target["measurement"]
+    # An experiment under load is measured at its own rate from the first steady check on, and its noise is
+    # kept apart: how often a second is bad with nothing changed depends on the traffic.
+    normal_rate = settings["new_users_per_second"]
+    rate = args.get("users_per_second") or normal_rate
+    noise_key = "noise" if rate == normal_rate else f"noise_at_{rate}"
     parts = [action] + ([args["second_change"]] if args.get("second_change") else [])
     restore_after = (args.get("restore_after_s", 0)
                      if {p["type"] for p in parts} & {"patch", "fault", "node_failure"} else 0)
@@ -302,10 +354,10 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     async def call(name, call_args):
         return json.loads(await tools_client.call_tool(conn, run_id, server_tools, scope, name, call_args))
 
-    def measure(seconds):
+    def measure(seconds, users_per_second=rate):
         return call(MEASURE, {"namespace": namespace, "service": entry["service"], "port": entry["port"],
                               "journeys": journeys, "measure_for_s": seconds,
-                              "new_users_per_second": settings["new_users_per_second"],
+                              "new_users_per_second": users_per_second,
                               "fail_request_after_s": settings["fail_request_after_s"]})
 
     def finish(result):
@@ -349,6 +401,14 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     if baseline is None:
         return finish({"verdict": "not_run", "counted": False, **problem, "steps": steps})
     state["experiments"] += 1
+
+    if action["type"] == "load":
+        # What is normal for each journey: the run's noise so far, and the steady check just now.
+        noise = judge.add_noise(state.get("noise", {}), {
+            j: judge.counts_of(judge.statuses_of(baseline, j, steady)) for j in journeys})
+        result = await load.run(measure, lambda m: without_warmup(m, settings["warmup_ignored_s"]), list(journeys),
+                                target, roe["max_load_users_per_second"], noise)
+        return finish({**result, "steps": {**steps, **result["steps"]}})
 
     # 2. Measure in the background, through the action, the time it stays and the recovery.
     # Its warm-up is thrown away before judging, as in the steady check: every run of k6 starts cold.
@@ -477,10 +537,12 @@ async def run_experiment(conn, run_id, server_tools, roe, target, namespace, sta
     result = judge.judge(baseline, measurement, list(journeys), steady, action_second,
                               second_of(restore_time, measurement) if restore_time else None,
                               recover_from_restore=action["type"] != "node_failure",
-                              noise=state.get("noise"))
+                              noise=state.get(noise_key))
     if result["verdict"] != "inconclusive":
-        state["noise"] = judge.add_noise(state.get("noise", {}),
+        state[noise_key] = judge.add_noise(state.get(noise_key, {}),
                                          judge.noise_seconds(measurement, list(journeys), steady, action_second))
+    if rate != normal_rate:
+        result["users_per_second"] = rate
     if action["type"] == "node_failure":
         result |= {"nodes": nodes, "mode": action["mode"], "placement_events": placement_events}
         if evictions:

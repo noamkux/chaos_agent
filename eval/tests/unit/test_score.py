@@ -109,6 +109,19 @@ def test_score_run(truth):
     assert s["rounds"] == 2 and s["duration_min"] == 20.0
 
 
+def test_load_is_listed_apart_from_the_answer_key(truth):
+    """The answer key holds what breaks at the normal rate: a known survivor that breaks under load is not a
+    false finding, and a load experiment keeps the verdict it got."""
+    load = {"step": 1, "kind": "tool", "name": "run_experiment", "allowed": True, "input": {"action": {"type": "load"}},
+            "output": {"verdict": "broke", "broken_journeys": ["home"], "journeys": {"home": {"timeline": "....|xxxx|...."}}}}
+    under = experiment(2, {**SCALE_DB_PROXY, "name": "ads"}, "broke", home=True)
+    under["output"]["users_per_second"] = 8
+    s = score.score_run(run(), [load, under], 0, truth, set())
+    assert s["false_broke"] == [] and s["unknown"] == [] and s["found_broke"] == []
+    assert [(c["step"], c["verdict"]) for c in s["combined"]] == [(1, "broke"), (2, "broke")]
+    assert "load in steps" in score.render([s]) and "8 users a second" in score.render([s])
+
+
 def test_baseline_has_no_citations(truth):
     rows = [experiment(1, {"type": "delete_pod", "kind": "apps/Deployment", "name": "api"}, "broke", cart=True)]
     s = score.score_run(run(model="baseline"), rows, 0, truth, set())

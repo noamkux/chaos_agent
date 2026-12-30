@@ -14,6 +14,17 @@ servers:
   levels:
     observe:
       enabled: true
+    # Room for load experiments: more users than the defaults, and the memory k6 needs for them.
+    probe:
+      limits:
+        maxNewUsersPerSecond: 20
+        maxConcurrentUsersPerJourney: 100
+      resources:
+        requests:
+          cpu: 200m
+          memory: 256Mi
+        limits:
+          memory: 2Gi
     disrupt:
       enabled: true
       # The lab tests node and zone failures; the chaos agent runs on the control-plane, out of reach.

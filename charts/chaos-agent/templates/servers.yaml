@@ -123,7 +123,8 @@ spec:
             capabilities:
               drop: [ALL]
           resources:
-            {{- toYaml $root.Values.servers.resources | nindent 12 }}
+            {{- $own := ternary $levels.probe.resources (dict) (eq $role "load-runner") }}
+            {{- toYaml ($own | default $root.Values.servers.resources) | nindent 12 }}
           volumeMounts:
             # k6 configs and results, and the Kubernetes discovery cache; the root filesystem is read-only.
             - name: tmp
