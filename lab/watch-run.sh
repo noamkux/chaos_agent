@@ -126,6 +126,10 @@ def step(row):
         experiment(output)
     elif isinstance(output.get("results"), list):
         knowledge(output["results"])
+    elif "chunks" in output:
+        print(f"  {output['files']} documents, {output['chunks']} chunks: {output['added']} new, {output['removed']} removed, "
+              f"{output['secrets_redacted']} secrets redacted"
+              + (f", skipped {compact(output['skipped'], 300)}" if output["skipped"] else ""))
     elif "added" in output:
         print(f"  added {output['added']} chunks to what later runs can search")
     elif output.get("denied") or output.get("error"):

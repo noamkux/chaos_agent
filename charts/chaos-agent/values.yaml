@@ -90,6 +90,28 @@ orchestrator:
   anthropic:
     existingSecret: ""
     key: api-key
+  # The company's own documents about the application (architecture, runbooks, postmortems), as Markdown files
+  # in a Git repository. Cloned at the start of every run; the agent tests what they claim (ADR-0044).
+  docs:
+    # An https:// URL. Empty: no documents.
+    repository: ""
+    # A branch or a tag. Empty: the repository's default branch.
+    ref: ""
+    # The folder with the documents. Only it is downloaded. Empty: the whole repository.
+    path: ""
+    # For a private repository: a Secret with password (a read-only access token), and optionally username
+    # (git when missing) and ca.crt (for a Git server with a private CA). Only the clone container mounts it.
+    existingSecret: ""
+    # Any image with sh, timeout and git. To pin it, add the digest to the tag: v2.56.1@sha256:...
+    image:
+      repository: alpine/git
+      tag: v2.56.1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 512Mi
   # Empty: runs only when a Job is created by hand. A cron expression: runs on that schedule.
   schedule: ""
   # Kubernetes stops a run after this; the run is marked aborted, and its undos run at the next start.

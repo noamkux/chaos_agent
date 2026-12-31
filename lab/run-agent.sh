@@ -8,6 +8,8 @@
 #        APP=bank lab/run-agent.sh             a run on lab/apps/bank instead of lab/apps/boutique: its
 #                                              inputs, and its namespace (the first of its RoE's scope,
 #                                              which must be one of the chart's servers.allowedNamespaces)
+#        DOCS=off lab/run-agent.sh             a run without the app's documents (lab/apps/<app>/docs), to
+#                                              compare with one that has them; an app with none runs without
 # Follow it live in another terminal with lab/watch-run.sh. Ctrl+C here stops following, not the run.
 set -euo pipefail
 
@@ -40,6 +42,15 @@ spec="$(kubectl -n "$NAMESPACE" create job "$job" --from="cronjob/$RELEASE-orche
 spec="$(jq --arg ns "$TARGET_NAMESPACE" --arg inputs "$INPUTS" '
   (.spec.template.spec.containers[0].env[] | select(.name == "TARGET_NAMESPACE")).value = $ns
   | (.spec.template.spec.volumes[] | select(.name == "inputs")).configMap.name = $inputs' <<< "$spec")"
+if [[ "${DOCS:-on}" != off && -d "$APP_DIR/docs" ]]; then
+  spec="$(jq --arg path "lab/apps/$APP/docs" '
+    (.spec.template.spec.initContainers[]?.env[] | select(.name == "DOCS_PATH")).value = $path
+    | (.spec.template.spec.containers[0].env[] | select(.name == "DOCS_DIR")).value = "/docs/repo/" + $path' <<< "$spec")"
+else
+  # Without DOCS_DIR the run also forgets the documents an earlier run stored.
+  spec="$(jq 'del(.spec.template.spec.initContainers)
+    | del(.spec.template.spec.containers[0].env[] | select(.name | startswith("DOCS_")))' <<< "$spec")"
+fi
 if [[ -n "${MODEL:-}" ]]; then
   spec="$(jq --arg model "$MODEL" '(.spec.template.spec.containers[0].env[] | select(.name == "CHAOS_MODEL")).value = $model' <<< "$spec")"
 fi

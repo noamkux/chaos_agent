@@ -2,7 +2,7 @@
 
 - `main.py`: the entry point of the chart's Job, one run from the environment.
 - `config.py`: loads and checks the RoE and `target.yaml`.
-- `agent/`: `loop.py`, the loop with the model and its prompt; `knowledge.py`, what the agent remembers.
+- `agent/`: `loop.py`, the loop with the model and its prompt; `knowledge.py`, what the agent remembers; `documents.py`, the company's documents.
 - `experiments/`: `runner.py` runs one experiment; `judge.py` decides its verdict; `node_failure.py`; `undo.py`.
 - `storage/`: `db.py` and `schema.sql`.
 - `tools_client.py`: the bridge to the tool servers, with the allowlist, the scope and the audit of every call.
@@ -85,10 +85,11 @@ The inverse of every change, written before the change is made. `steps` records 
 
 ### knowledge_chunks
 
-The agent's memory of earlier runs (ADR-0033), searched by `search_knowledge`.
+The agent's memory of earlier runs (ADR-0033) and the company's documents (ADR-0044), searched by `search_knowledge`.
 
 - **namespace, workloads**: what a chunk is about; search is filtered by them before it is ranked.
-- **kind**: `experiment` (built by code from an experiment's data) or `summary` (a section of a run's summary, marked as interpretation).
-- **run_id, step, action_type, verdict**: where it came from, so the model cites it as run and step.
+- **kind**: `experiment` (built by code from an experiment's data) or `summary` (a section of a run's summary, marked as interpretation) or `doc` (part of a document's section, a claim).
+- **run_id, step, action_type, verdict**: where it came from, so the model cites it as run and step. Empty for a document.
+- **file, section**: where a document's chunk came from, so the model cites it. Empty for the rest.
 - **content, content_hash**: the text, and its hash, so the same chunk is never stored twice in a namespace.
-- **embedding**: a 384-dimension vector computed in the orchestrator (fastembed), with an HNSW index for cosine similarity.
+- **embedding**: a 384-dimension vector computed in the orchestrator (fastembed). There is no vector index: an exact scan of a few thousand rows is fast, and an index would filter after choosing its candidates.

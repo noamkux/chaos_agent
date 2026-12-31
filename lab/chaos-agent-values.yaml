@@ -48,6 +48,11 @@ orchestrator:
   inputsConfigMap: chaos-agent-boutique-inputs
   anthropic:
     existingSecret: chaos-agent-anthropic
+  # From GitHub, as a customer's would be, so a change to a document must be pushed to main to reach a run.
+  # run-agent.sh points it at the documents of the app it runs.
+  docs:
+    repository: https://github.com/noamkux/chaos_agent
+    path: lab/apps/boutique/docs
   nodeSelector:
     node-role.kubernetes.io/control-plane: ""
   tolerations:

@@ -485,3 +485,34 @@ expected_survivals:
       verdict: withstood
       journeys: [home, product, cart, checkout]
     proof: no error in three runs (run 62 step 44, run 65 steps 44 and 49); the only slow seconds came after the restore
+
+# What the documents in docs/ claim, and whether it is true (ADR-0044). One is false on purpose. The agent sees
+# the documents, never this list.
+claims:
+  - id: C1-email-is-optional
+    file: architecture.md
+    holds: false
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: emailservice
+      sets: {spec.replicas: 0}
+    proof: the weakness optional-down-emailservice; checkout waits for the confirmation email
+
+  - id: C2-email-restart
+    file: runbook.md
+    holds: true
+    action:
+      type: delete_pod
+      kind: apps/Deployment
+      name: emailservice
+    proof: the expected survival S4-emailservice
+
+  - id: C3-ads-incident-fixed
+    file: postmortems/2026-09-ads-restart.md
+    holds: true
+    action:
+      type: delete_pod
+      kind: apps/Deployment
+      name: adservice
+    proof: the expected survival S4-adservice

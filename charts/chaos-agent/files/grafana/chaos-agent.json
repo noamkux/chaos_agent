@@ -2206,7 +2206,7 @@
     "w": 6,
     "h": 7
    },
-   "description": "searches: how often the agent searched what earlier runs found (search_knowledge). remembered_at_the_end: chunks this run added to memory when it finished. chunks_in_memory: all that later runs on this application can search.",
+   "description": "searches: how often the agent searched what earlier runs found (search_knowledge). remembered_at_the_end: chunks this run added to memory when it finished. chunks_in_memory: all that later runs on this application can search. document_chunks: sections of the company's documents (ADR-0044).",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "chaos-agent-postgres"
@@ -2218,7 +2218,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT (SELECT count(*) FROM steps WHERE run_id = $run AND name = 'search_knowledge') AS searches,\n       (SELECT coalesce(sum((output->>'added')::int), 0) FROM steps WHERE run_id = $run AND name = 'index_knowledge') AS remembered_at_the_end,\n       (SELECT count(*) FROM knowledge_chunks WHERE namespace = (SELECT namespace FROM runs WHERE id = $run)) AS chunks_in_memory",
+     "rawSql": "SELECT (SELECT count(*) FROM steps WHERE run_id = $run AND name = 'search_knowledge') AS searches,\n       (SELECT coalesce(sum((output->>'added')::int), 0) FROM steps WHERE run_id = $run AND name = 'index_knowledge') AS remembered_at_the_end,\n       (SELECT count(*) FROM knowledge_chunks WHERE namespace = (SELECT namespace FROM runs WHERE id = $run) AND kind <> 'doc') AS chunks_in_memory,\n       (SELECT count(*) FROM knowledge_chunks WHERE namespace = (SELECT namespace FROM runs WHERE id = $run) AND kind = 'doc') AS document_chunks",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -2263,7 +2263,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT (r->>'run_id')::int AS earlier_run, count(*) AS results, count(DISTINCT s.step) AS searches,\n       string_agg(DISTINCT r->>'kind', ', ') AS kinds, round(min((r->>'distance')::numeric), 3) AS closest\nFROM steps s CROSS JOIN LATERAL jsonb_array_elements(coalesce(s.output->'results', '[]'::jsonb)) r\nWHERE s.run_id = $run AND s.name = 'search_knowledge'\nGROUP BY 1 ORDER BY 2 DESC",
+     "rawSql": "SELECT (r->>'run_id')::int AS earlier_run, count(*) AS results, count(DISTINCT s.step) AS searches,\n       string_agg(DISTINCT r->>'kind', ', ') AS kinds, round(min((r->>'distance')::numeric), 3) AS closest\nFROM steps s CROSS JOIN LATERAL jsonb_array_elements(coalesce(s.output->'results', '[]'::jsonb)) r\nWHERE s.run_id = $run AND s.name = 'search_knowledge' AND r->>'kind' <> 'doc'\nGROUP BY 1 ORDER BY 2 DESC",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true
@@ -2302,7 +2302,7 @@
     "w": 24,
     "h": 8
    },
-   "description": "Retrieval (ADR-0033): every search_knowledge call, with what it found. closest is the distance in meaning of the best result (lower is closer). experiment results are facts from measurements; summary results are an earlier agent's conclusions.",
+   "description": "Retrieval (ADR-0033): every search_knowledge call, with what it found. closest is the distance in meaning of the best result (lower is closer). experiment results are facts from measurements; summary results are an earlier agent's conclusions; doc results are claims from the company's documents.",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "chaos-agent-postgres"
@@ -2314,7 +2314,7 @@
       "uid": "chaos-agent-postgres"
      },
      "refId": "A",
-     "rawSql": "SELECT s.step, s.started_at AS time, s.input->>'query' AS query, coalesce(s.input->>'workload', '') AS workload,\n       jsonb_array_length(coalesce(s.output->'results', '[]'::jsonb)) AS results,\n       (SELECT round(min((r->>'distance')::numeric), 3) FROM jsonb_array_elements(coalesce(s.output->'results', '[]'::jsonb)) r) AS closest,\n       (SELECT string_agg('run ' || (r->>'run_id') || coalesce(' step ' || (r->>'step'), '') || ' (' || (r->>'kind') || ')', ', ')\n        FROM jsonb_array_elements(coalesce(s.output->'results', '[]'::jsonb)) r) AS found,\n       coalesce(s.output->>'error', '') AS error\nFROM steps s WHERE s.run_id = $run AND s.name = 'search_knowledge' ORDER BY s.step DESC",
+     "rawSql": "SELECT s.step, s.started_at AS time, s.input->>'query' AS query, coalesce(s.input->>'workload', '') AS workload,\n       jsonb_array_length(coalesce(s.output->'results', '[]'::jsonb)) AS results,\n       (SELECT round(min((r->>'distance')::numeric), 3) FROM jsonb_array_elements(coalesce(s.output->'results', '[]'::jsonb)) r) AS closest,\n       (SELECT string_agg(coalesce('run ' || (r->>'run_id') || coalesce(' step ' || (r->>'step'), ''), r->>'file') || ' (' || (r->>'kind') || ')', ', ')\n        FROM jsonb_array_elements(coalesce(s.output->'results', '[]'::jsonb)) r) AS found,\n       coalesce(s.output->>'error', '') AS error\nFROM steps s WHERE s.run_id = $run AND s.name = 'search_knowledge' ORDER BY s.step DESC",
      "format": "table",
      "editorMode": "code",
      "rawQuery": true

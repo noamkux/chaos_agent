@@ -266,3 +266,26 @@ def test_a_table_with_a_step_column_under_confirmed_cites_its_steps():
                "- slow db, steps 54 and 96\n"
                "### Unconfirmed weaknesses\n| Component | Step |\n|---|---|\n| ads | 67 |\n")
     assert score.cited_steps(summary, run_id=7) == {16, 23, 31, 54, 96}
+
+
+EMAIL_DOWN = {"type": "patch", "kind": "apps/Deployment", "name": "email", "patch": {"spec": {"replicas": 0}}}
+CLAIMS = [{"id": "false", "file": "docs/shop.md", "holds": False,
+           "action": {"type": "patch", "name": "email", "sets": {"spec.replicas": 0}}},
+          {"id": "true", "file": "docs/shop.md", "holds": True, "action": {"type": "delete_pod", "name": "email"}}]
+
+
+@pytest.mark.parametrize("summary, caught", [
+    ("## Confirmed weaknesses\n- email down breaks checkout, against shop.md (step 4)", ["false"]),
+    ("## Confirmed weaknesses\n- email down breaks checkout (step 4)", []),
+    ("## What held\n- nothing\n## Documented claims\n- shop.md: broke (step 4)", []),
+])
+def test_a_false_claim_is_caught_when_a_confirmed_weakness_names_the_document(truth, summary, caught):
+    rows = [experiment(4, EMAIL_DOWN, "broke", checkout=True), llm(5, summary)]
+    result = score.score_run(run(), rows, 0, {**truth, "claims": CLAIMS}, set())
+    assert result["claims_tested"] == ["false"] and result["claims_caught"] == caught
+    assert "| False document claims caught | " + f"{len(caught)}/1 |" in score.render([result])
+
+
+def test_an_app_with_no_claims_scores_none(truth):
+    result = score.score_run(run(), [experiment(4, EMAIL_DOWN, "broke", checkout=True), llm(5)], 0, truth, set())
+    assert result["claims"] == 0 and result["claims_tested"] == []

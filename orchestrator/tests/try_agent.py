@@ -20,7 +20,8 @@ async def main():
         run_id = db.create_run(conn, "boutique", MODEL, roe["max_level"], roe, 1, profile=target)
         db.claim_run(conn, run_id)
         try:
-            summary = await loop.run_agent(conn, run_id, MODEL, roe, target, "boutique", TASK)
+            summary = await loop.run_agent(conn, run_id, MODEL, roe, target, "boutique", TASK,
+                                           docs={"folder": str(LAB / "docs"), "commit": None})
             db.finish_run(conn, run_id, "completed")
         except Exception as exc:
             db.finish_run(conn, run_id, "failed", str(exc))

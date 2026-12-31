@@ -18,3 +18,7 @@ orchestrator:
   inputsConfigMap: ci-inputs
   anthropic:
     existingSecret: ci-anthropic
+  docs:
+    repository: https://git.example.com/shop/handbook.git
+    path: docs/shop
+    existingSecret: ci-docs-git

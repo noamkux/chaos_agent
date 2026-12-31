@@ -15,6 +15,15 @@ the API key from a Secret the customer made. */ -}}
 {{- if not .Values.postgresql.enabled }}
 {{- fail "orchestrator needs postgresql.enabled: runs, steps, undos and knowledge are stored there" }}
 {{- end }}
+{{- $docs := $o.docs }}
+{{- if $docs.repository }}
+{{- if or (not (hasPrefix "https://" $docs.repository)) (contains "@" $docs.repository) }}
+{{- fail "orchestrator.docs.repository must be an https:// URL with no credentials in it: put them in orchestrator.docs.existingSecret" }}
+{{- end }}
+{{- if or (hasPrefix "/" $docs.path) (has ".." (splitList "/" $docs.path)) }}
+{{- fail "orchestrator.docs.path must be a folder inside the repository" }}
+{{- end }}
+{{- end }}
 {{- $name := printf "%s-orchestrator" .Release.Name }}
 apiVersion: v1
 kind: ServiceAccount
@@ -23,6 +32,16 @@ metadata:
 # No token in the pod: the orchestrator never talks to the Kubernetes API (ADR-0008).
 automountServiceAccountToken: false
 ---
+{{- if $docs.repository }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-clone-docs
+data:
+  clone-docs.sh: |
+    {{- .Files.Get "files/clone-docs.sh" | nindent 4 }}
+---
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -67,6 +86,39 @@ spec:
           tolerations:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- if $docs.repository }}
+          # The company's documents (ADR-0044). Only this container sees the Git credentials.
+          initContainers:
+            - name: clone-docs
+              image: "{{ $docs.image.repository }}:{{ $docs.image.tag }}"
+              imagePullPolicy: {{ $o.image.pullPolicy }}
+              command: [sh, /scripts/clone-docs.sh]
+              env:
+                - name: DOCS_REPOSITORY
+                  value: {{ $docs.repository | quote }}
+                - name: DOCS_REF
+                  value: {{ $docs.ref | quote }}
+                - name: DOCS_PATH
+                  value: {{ $docs.path | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                {{- toYaml $docs.resources | nindent 16 }}
+              volumeMounts:
+                - name: docs
+                  mountPath: /docs
+                - name: clone-docs
+                  mountPath: /scripts
+                  readOnly: true
+                {{- if $docs.existingSecret }}
+                - name: docs-git
+                  mountPath: /etc/docs-git
+                  readOnly: true
+                {{- end }}
+          {{- end }}
           containers:
             - name: orchestrator
               image: "{{ $o.image.repository }}:{{ $tag }}"
@@ -109,6 +161,12 @@ spec:
                     secretKeyRef:
                       name: {{ include "chaos-agent.servers.tokenSecret" . }}
                       key: token
+                {{- if $docs.repository }}
+                - name: DOCS_DIR
+                  value: {{ printf "/docs/repo/%s" $docs.path | trimSuffix "/" | quote }}
+                - name: DOCS_COMMIT_FILE
+                  value: /docs/commit
+                {{- end }}
                 # Nothing writes to the image; libraries that want a home or a temp dir get /tmp.
                 - name: HOME
                   value: /tmp
@@ -125,6 +183,11 @@ spec:
                   readOnly: true
                 - name: tmp
                   mountPath: /tmp
+                {{- if $docs.repository }}
+                - name: docs
+                  mountPath: /docs
+                  readOnly: true
+                {{- end }}
           volumes:
             - name: inputs
               configMap:
@@ -137,4 +200,16 @@ spec:
             - name: tmp
               emptyDir:
                 sizeLimit: 256Mi
+            {{- if $docs.repository }}
+            - name: docs
+              emptyDir: {}
+            - name: clone-docs
+              configMap:
+                name: {{ $name }}-clone-docs
+            {{- with $docs.existingSecret }}
+            - name: docs-git
+              secret:
+                secretName: {{ . }}
+            {{- end }}
+            {{- end }}
 {{- end }}

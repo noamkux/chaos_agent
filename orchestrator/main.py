@@ -6,6 +6,7 @@ Everything comes from the environment, so the same image runs in any cluster:
 - CHAOS_MODEL: the Claude model.
 - ANTHROPIC_API_KEY (from a Secret), PG* (Postgres), CLUSTER_API_URL, LOAD_RUNNER_URL
   and SERVERS_TOKEN (the tool servers).
+- DOCS_DIR, DOCS_COMMIT_FILE: the company's documents, when the chart clones them (ADR-0044).
 
 Exit codes: 0 completed, 1 failed, 2 not started (bad inputs, or another run holds the namespace),
 130 interrupted (SIGTERM from Kubernetes at the Job's deadline, or Ctrl+C). An interrupted run is
@@ -16,6 +17,7 @@ import os
 import signal
 import sys
 
+from agent import documents
 from agent import loop
 from storage import db
 import config
@@ -38,7 +40,8 @@ async def run(conn, run_id, model, roe, target, namespace):
     """Run the agent; SIGTERM cancels it the way Ctrl+C does, so both end in the same place."""
     task = asyncio.current_task()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
-    return await loop.run_agent(conn, run_id, model, roe, target, namespace, TASK.format(namespace=namespace))
+    return await loop.run_agent(conn, run_id, model, roe, target, namespace, TASK.format(namespace=namespace),
+                                docs=documents.source())
 
 
 def main():

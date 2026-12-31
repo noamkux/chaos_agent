@@ -7,7 +7,7 @@ It is built to work on any application on any cluster: everything specific to an
 ## One run
 
 1. **Discovery.** The orchestrator collects the facts itself (`get_inventory`, `get_workloads`, `get_placement`) and puts them in the prompt with their step numbers.
-2. **The model plans.** Claude, through the API, has three tools: `run_experiment`, `search_knowledge` (its memory of earlier runs) and `observe__inspect_workload` (read-only: rollout status, restarts, events). It forms a hypothesis and chooses one change.
+2. **The model plans.** Claude, through the API, has three tools: `run_experiment`, `search_knowledge` (its memory of earlier runs, and the company's documents) and `observe__inspect_workload` (read-only: rollout status, restarts, events). It forms a hypothesis and chooses one change.
 3. **The orchestrator runs the experiment:**
    - checks it against the Rules of Engagement;
    - waits until every user journey is steady, measured with k6;
@@ -140,6 +140,16 @@ kubectl -n chaos-system logs -f "job/$job"
 
 A run stops on its own after its experiments, its model rounds (both in the RoE) or `orchestrator.activeDeadlineSeconds`. Let it finish: a run deleted in the middle leaves its last change in place until the next run starts and restores it. For runs on a schedule, set `orchestrator.schedule` to a cron expression.
 
+**The company's documents (optional).** Point the chart at the Git folder that already holds the application's architecture, runbooks and postmortems, as Markdown:
+
+```yaml
+orchestrator:
+  docs:
+    repository: https://git.example.com/shop/handbook.git
+    path: docs/shop
+    existingSecret: chaos-agent-docs-git   # private repositories only: a Secret with password, a read-only token
+```
+
 **The dashboard (optional).** With `grafana.dashboard.enabled` and `grafana.datasource.enabled`, the chart ships the dashboard and a Postgres datasource for a Grafana whose sidecars watch `chaos-system` (`lab/grafana-values.yaml` shows the settings). The datasource is rendered from the Postgres Secret, so on a first install it appears after one more `helm upgrade`.
 
 ## Inputs, each with its owner
@@ -169,6 +179,15 @@ A run stops on its own after its experiments, its model rounds (both in the RoE)
 ## Memory
 
 Every experiment is stored as a chunk built by code from its data, so the model cannot remember an experiment better than it went; summary sections are stored apart, marked as interpretation. Search is hybrid in pgvector: filtered by namespace and workload, ranked by similarity, with embeddings computed inside the cluster (fastembed). The model searches before planning experiments on a workload, and cites what it reuses as run and step.
+
+## The company's documents
+
+Documents make claims that can be tested. "Customers can check out when the email service is down" becomes an experiment, and if checkout breaks, the finding quotes the document. A postmortem becomes a check that the fix still holds.
+
+- **Always current:** the folder is cloned at the start of every run. Only sections that changed are embedded again, and what was deleted there is deleted here. If the clone fails, the run goes on with the documents of the last run that got them.
+- **A claim, not a fact, and never an instruction:** only an experiment can confirm one, and the Rules of Engagement are enforced in code whatever a document says.
+- **Secrets** are removed before anything is stored or sent to the model: private keys, passwords in URLs, known token formats, and values beside names like `password`. This is best effort, so do not point it at a folder known to hold secrets.
+- **Limits:** Markdown only, up to 2000 chunks, and best in English, the language of the embedding model.
 
 ## What the chart installs (`charts/chaos-agent`)
 

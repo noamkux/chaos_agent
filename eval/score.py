@@ -9,6 +9,9 @@ Terms used in this file:
   from the stored timeline, with the noise of the run's earlier experiments rebuilt from their timelines,
   so runs judged by an earlier rule are scored by the current one.
 - cited step: a step the agent's summary cites under confirmed weaknesses or known from earlier runs.
+- claim: something the app's documents say, and whether it is true (claims in the ground truth, ADR-0044). It is
+  tested when an experiment did what it is about, and a false one is caught when the summary cites an
+  experiment that broke it and names the document.
 - recall so far: what this run and the runs before it in the same table found, together. A run with
   memory skips what is already known on purpose, so its own recall falls as the memory grows; recall so
   far is what the series as a whole knows after it. Score one series per table for it to mean that.
@@ -48,7 +51,7 @@ PRICES = {
 LONG_PROMPT = {"claude-haiku-5-5": (100_000, 5)}
 
 SECTIONS = [("unconfirmed", None), ("confirmed", "cited"), ("known from earlier", "cited"),
-            ("what held", None), ("held", None), ("what i would test", None),
+            ("what held", None), ("held", None), ("documented claims", None), ("what i would test", None),
             ("what you would test", None), ("next", None)]
 
 
@@ -301,6 +304,21 @@ def cost_usd(model, rows):
     return round(total, 4)
 
 
+def score_claims(claims, experiments, cited, summary, zone_of):
+    """The claims of the documents that were tested, and the false ones that were caught."""
+    tested, caught = set(), set()
+    for claim in claims:
+        for experiment in experiments:
+            if experiment["second"] or experiment["users_per_second"] or experiment["verdict"] == "inconclusive" \
+                    or not action_matches(claim["action"], experiment["action"], zone_of):
+                continue
+            tested.add(claim["id"])
+            if not claim["holds"] and experiment["verdict"] == "broke" and experiment["step"] in cited \
+                    and Path(claim["file"]).name in (summary or ""):
+                caught.add(claim["id"])
+    return tested, caught
+
+
 def score_run(run, rows, pending_undos, truth, known_before):
     """Every measure of one run. known_before holds the weaknesses earlier runs on the namespace broke."""
     zone_of = node_zones(rows)
@@ -359,6 +377,8 @@ def score_run(run, rows, pending_undos, truth, known_before):
                for e in weaknesses):
             repeats += 1
 
+    claims = truth.get("claims") or []
+    claims_tested, claims_caught = score_claims(claims, experiments, cited, summary, zone_of)
     llm = [row for row in rows if row["kind"] == "llm"]
     duration = (run["finished_at"] - run["started_at"]).total_seconds() if run.get("finished_at") and run.get("started_at") else None
     return {
@@ -390,6 +410,8 @@ def score_run(run, rows, pending_undos, truth, known_before):
         "pending_undos": pending_undos,
         "repeats": repeats,
         "new": len(experiments) - repeats,
+        "claims": len(claims), "claims_tested": sorted(claims_tested),
+        "false_claims": sum(not claim["holds"] for claim in claims), "claims_caught": sorted(claims_caught),
     }
 
 
@@ -433,6 +455,8 @@ def render(scores):
          lambda s: f"{len(to_review(s))} / {len(s['combined'])}"),
         ("False positives, cited", lambda s: "n/a" if s["false_cited"] is None else str(len(s["false_cited"]))),
         ("False positives, broke", lambda s: str(len(s["false_broke"]))),
+        ("Document claims tested", lambda s: f"{len(s['claims_tested'])}/{s['claims']}"),
+        ("False document claims caught", lambda s: f"{len(s['claims_caught'])}/{s['false_claims']}"),
         ("Experiments", lambda s: str(s["experiments"])),
         ("Inconclusive", lambda s: str(s["inconclusive"])),
         ("Broke when run, withstood by the current judge", lambda s: str(s["rejudged"])),

@@ -75,6 +75,7 @@ A record is never deleted. When a decision changes, a new record supersedes it, 
 | [0041](#adr-0041) | The lab runs on one EC2 instance, the same kind lab as on the laptop, brought up with Terraform | Accepted |
 | [0042](#adr-0042) | Two plain HTTP servers instead of three MCP servers: cluster-api and load-runner | Accepted |
 | [0043](#adr-0043) | Load experiments raise every journey together in steps, and are judged against the peak the application team expects | Accepted |
+| [0044](#adr-0044) | The company's documents are cloned from Git at the start of every run, and are claims to test | Accepted |
 
 
 ---
@@ -1827,6 +1828,45 @@ Every experiment ran at the application's normal traffic, 2 new users a second i
 - `orchestrator/experiments/load.py`: `rates`, `run`, `verdict_of`.
 - `orchestrator/experiments/runner.py`: `load_allowed`, `load_journeys`, `check`, `users_per_second` in `run_experiment`.
 - `orchestrator/config.py`: `LOAD_DEFAULTS`, `max_load_users_per_second`.
+
+
+---
+
+<a id="adr-0044"></a>
+
+## ADR-0044: The company's documents are cloned from Git at the start of every run, and are claims to test
+
+**Status:** Accepted, 2026-12-30
+**Related:** ADR-0033 (retrieval, whose option 3 this is), ADR-0031 (pending undos), ADR-0032 (the eval), ADR-0039 (the Job)
+
+### Context
+The agent remembers only its own runs. Teams already have documents, and those say things an experiment can check: "customers can check out when the email service is down", or a postmortem that says a failure was fixed. Three questions: how the documents reach the agent, what they are to it, and what happens when they cannot be reached.
+
+### Options
+**How they arrive:**
+1. **A ConfigMap.** No network and no credentials, but at most 1 MB, and a copy somebody has to keep up to date.
+2. **A Git repository, cloned at the start of every run.** Always the current version, from where the documents already are. Needs network access to the Git server, and a token for a private one.
+
+**Who clones:** the orchestrator, which would then need git in its image and hold the token beside the model's loop, or an init container, which leaves the orchestrator a folder of files.
+
+### Decision
+- **Git, cloned by an init container** (`clone-docs`): the last commit, and only the folder asked for. It alone mounts the token.
+- **A clone that fails does not stop the run.** A run starts by restoring what an interrupted one left changed, and a Git server that is down must not delay that. The documents of the last run that got them are used, and the step `index_documents` holds the error.
+- **`documents.py` makes the stored documents the same as the folder:** cut by heading, only new chunks embedded, deleted ones removed. Links are never followed: one could point at the pod's own environment.
+- **Secrets are removed before the text is stored or embedded,** by the shapes they usually have.
+- **A claim, not a fact:** the prompt says so, asks for the claim in the hypothesis, and for file and section in the finding. A run without documents has exactly the prompt and tools it had before.
+- **Search ranks the two apart,** up to 5 results from earlier runs and up to 5 from documents, so neither crowds out the other. The HNSW index is gone: it picks candidates before the filters apply, and an exact scan of a few thousand rows takes milliseconds.
+- **The eval** has documents for Online Boutique, one of them wrong on purpose, and their claims in the ground truth.
+
+### Consequences
+- **Gains:** findings that say which document is wrong; experiments chosen from what the company believes; a check that an old incident stays fixed.
+- **Trade-offs:** the text of the documents goes to the model's API. Removing secrets by pattern misses some. An image that cannot be pulled, or a clone that runs out of memory, still stops the pod, as with any container of the Job. Two apps with different documents need two releases, or a change to the Job as `lab/run-agent.sh` makes.
+- **Not solved:** Confluence and other wikis; documents in other languages, which the embedding model reads poorly; SSH URLs; whether documents improve the agent, until the eval runs with and without them.
+
+### In the code
+- `charts/chaos-agent/files/clone-docs.sh`, `templates/orchestrator.yaml`, `orchestrator.docs` in `values.yaml`.
+- `orchestrator/agent/documents.py`: `read_documents`, `redact`, `sections`, `store`, `refresh`; `knowledge.py`: `search`; `loop.py`: `DOCUMENTS_SECTION`.
+- `lab/apps/boutique/docs/`; `claims` in its `ground_truth.yaml`; `eval/score.py`: `score_claims`.
 
 
 ---

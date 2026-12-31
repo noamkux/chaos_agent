@@ -108,6 +108,10 @@ jobs:
                       -f charts/chaos-agent/ci/all-levels-values.yaml --set orchestrator.namespace=kube-system
                   refused "orchestrator.anthropic.existingSecret is required" \
                       -f charts/chaos-agent/ci/all-levels-values.yaml --set orchestrator.anthropic.existingSecret=
+                  refused "with no credentials in it" \
+                      -f charts/chaos-agent/ci/all-levels-values.yaml --set orchestrator.docs.repository=https://me:token@git.example.com/docs
+                  refused "must be a folder inside the repository" \
+                      -f charts/chaos-agent/ci/all-levels-values.yaml --set orchestrator.docs.path=../../etc
             - id: kind
               uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
               with:

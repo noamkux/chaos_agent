@@ -23,7 +23,7 @@ Each has the two inputs the agent reads, `target.yaml` and `roe.yaml`, and an an
 |---|---|
 | `up.sh` | Brings up the whole lab, or upgrades it |
 | `health-check.sh [namespace]` | Waits until every Deployment and StatefulSet has all its replicas ready |
-| `run-agent.sh` | One run as a Job from the chart's CronJob (`APP=bank`, `MODEL=...`) |
+| `run-agent.sh` | One run as a Job from the chart's CronJob (`APP=bank`, `MODEL=...`, `DOCS=off` for a run without the app's documents) |
 | `watch-run.sh [run_id]` | Follows a run in the terminal, step by step, from Postgres |
 | `remote.sh` | Drives the EC2 lab from the laptop: `start`, `status`, `sync`, `shell`, `grafana`, `night`, `logs`, `dump`, `stop` |
 | `eval-night.sh` | The overnight eval: `check`, `run`, `sonnet`, `score` ([eval/README.md](../eval/README.md)) |

@@ -69,5 +69,10 @@ CREATE TABLE IF NOT EXISTS knowledge_chunks (
 
 CREATE INDEX IF NOT EXISTS knowledge_chunks_workloads
     ON knowledge_chunks USING gin (workloads);
-CREATE INDEX IF NOT EXISTS knowledge_chunks_embedding
-    ON knowledge_chunks USING hnsw (embedding vector_cosine_ops);
+-- Where a document's chunk came from (kind doc). Added here and not above, for databases made before it.
+ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS file text;
+ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS section text;
+
+-- No vector index: HNSW picks its nearest candidates before the WHERE filters them, so a few hundred document
+-- chunks could hide every experiment. An exact scan of the few thousand rows here takes milliseconds.
+DROP INDEX IF EXISTS knowledge_chunks_embedding;
