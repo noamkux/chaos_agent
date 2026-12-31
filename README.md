@@ -31,6 +31,7 @@ lab/up.sh                                  # the kind cluster, both apps, Promet
 lab/health-check.sh boutique               # every replica ready before a run
 lab/run-agent.sh                           # one run on Online Boutique, as a Job from the chart's CronJob
 APP=bank lab/run-agent.sh                  # one run on Bank of Anthos
+APP=otel-demo lab/run-agent.sh             # one run on the OpenTelemetry Demo (start it first, see lab/README.md)
 MODEL=claude-haiku-5-5 lab/run-agent.sh    # a cheaper model
 lab/watch-run.sh                           # follow the latest run in the terminal, step by step
 kubectl -n monitoring port-forward svc/grafana 3000:80   # the dashboard on http://localhost:3000
@@ -204,6 +205,7 @@ Documents make claims that can be tested. "Customers can check out when the emai
 - **On EC2** (`infra/lab-ec2`, ADR-0041): the same lab on one m6a.2xlarge, brought up with Terraform, SSH only from allowed addresses (`allow-my-ip.sh`). `lab/remote.sh` syncs it with git, opens a shell or Grafana, runs the night in tmux, copies its logs, and stops or starts it.
 - **Chaos Mesh** 2.8.8, its controller on the control-plane, injecting only in the namespaces annotated for it (`lab/chaos-mesh-values.yaml`).
 - **Bank of Anthos** (Java and Python services, two Postgres databases), the second application, in its own namespace: 2 replicas per stateless service, its Google Cloud dependencies removed by Kustomize patches. It has no answer key; it shows the agent runs on another application with no change to the code.
+- **OpenTelemetry Demo** 3.2.0 (services in more than ten languages, Kafka, PostgreSQL, Valkey), the third application, for failures behind a queue. It has a real weakness of its own that no journey shows: orders lost after Kafka was away, while customers are told they were placed.
 - **`boutique-hardened`:** the same app with 3 replicas, zone spread, PDBs, preStop hooks and no planted weaknesses: the eval's control group.
 - **`ground_truth.yaml`:** the answer key the agent never sees, used only by the eval.
 

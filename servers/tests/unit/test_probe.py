@@ -41,6 +41,8 @@ def test_concurrent_users_per_journey(monkeypatch):
     # A path that does not start with / could send the request to another host.
     ({"home": [{"method": "GET", "path": "@evil.com/x"}]}, "a method and a path"),
     ({"home": [{"method": "GET", "path": "/", "expect": {"status": 200}}]}, "expect"),
+    ({"home": [{"method": "POST", "path": "/", "json": "text"}]}, "json must be a mapping"),
+    ({"home": [{"method": "POST", "path": "/", "json": {"a": 1}, "form": {"a": "1"}}]}, "json must be a mapping"),
     ({"home": [{"method": "GET", "path": "/", "expect": {"body_contains": 5}}]}, "expect"),
 ])
 def test_check_journeys(journeys, message):

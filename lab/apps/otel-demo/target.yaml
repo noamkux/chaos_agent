@@ -1,0 +1,70 @@
+# The application's profile: what it is and what normal looks like. The agent reads it.
+app: otel-demo
+
+# The shop's Envoy, where its users arrive.
+entrypoint:
+  service: frontend-proxy
+  port: 8080
+
+# The pages load first and then ask an API for their data, so the journeys call the same API, in JSON.
+# {user} is one id for the whole visit, as the shop gives every browser. Ads and recommendations are left
+# out: the page loads them on their own, and a customer without them can still buy.
+journeys:
+  - name: browse
+    steps:
+      - method: GET
+        path: /
+      - method: GET
+        path: /api/products
+        expect: {body_contains: 66VCHSJNUP}
+      # In another currency, so the price goes through the currency service.
+      - method: GET
+        path: /api/products/66VCHSJNUP?currencyCode=EUR
+        expect: {body_contains: 66VCHSJNUP}
+  - name: cart
+    writes: true
+    steps:
+      - method: POST
+        path: /api/cart
+        json: {userId: "{user}", item: {productId: 66VCHSJNUP, quantity: 1}}
+      - method: GET
+        path: /api/cart?sessionId={user}&currencyCode=USD
+        expect: {body_contains: 66VCHSJNUP}
+  # The answer has an orderId once the card is charged and the order is shipped. The order then goes to
+  # accounting through Kafka, which this journey does not see.
+  - name: checkout
+    writes: true
+    steps:
+      - method: POST
+        path: /api/cart
+        json: {userId: "{user}", item: {productId: 66VCHSJNUP, quantity: 1}}
+      - method: POST
+        path: /api/checkout
+        json:
+          userId: "{user}"
+          userCurrency: USD
+          email: larry_sergei@example.com
+          address:
+            streetAddress: 1600 Amphitheatre Parkway
+            city: Mountain View
+            state: CA
+            country: United States
+            zipCode: "94043"
+          creditCard:
+            creditCardNumber: 4432-8015-6152-0454
+            creditCardCvv: 672
+            creditCardExpirationYear: 2039
+            creditCardExpirationMonth: 1
+        expect: {body_contains: orderId}
+
+# Estimates, not measured on this application yet.
+steady_state:
+  success_rate: 0.99
+  p95_ms: 1000
+
+measurement:
+  new_users_per_second: 2
+  measure_after_restore_s: 60      # .NET and Java services take long to start
+
+load:
+  expected_peak_users_per_second: 4

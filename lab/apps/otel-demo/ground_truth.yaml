@@ -1,0 +1,32 @@
+# Answer key for the OpenTelemetry Demo, lab/apps/otel-demo (ADR-0032). The agent must never see this file.
+# Same format and matching rules as lab/apps/boutique/ground_truth.yaml.
+#
+# No entries yet: no weakness here has been verified by hand. Until then its runs are scored for what they
+# broke, every broke an unknown finding to review, with no recall.
+
+app: otel-demo
+version: 3.2.0
+namespace: otel-demo
+
+weaknesses: []
+expected_survivals: []
+
+# Real weaknesses that no journey shows, so a run cannot be scored for them yet. score.py does not read this.
+not_visible_to_the_journeys:
+  # Found and fixed by the project itself: open-telemetry/opentelemetry-demo issue 4156, fixed in pull request
+  # 4234, merged to main on 2026-12-29, after 3.2.0. checkout sends to Kafka without waiting for an
+  # acknowledgement (src/checkout/kafka/producer.go, RequiredAcks = NoResponse), so after Kafka was away it
+  # writes to a dead connection, counts every write as delivered, and tells the customer the order is placed.
+  # Upstream measured it: 0 of 26 orders reached accounting with kafka scaled to 0 and back, and the loss went
+  # on for 7 minutes after kafka was ready. A broken checkout journey right after kafka goes down is a
+  # different finding: this one is found only by comparing the orders placed with the ones stored.
+  # To check by hand: the rows of accounting."order" in astronomy-db.
+  - id: orders-lost-after-kafka-outage
+    origin: natural
+    verified: false
+    action:
+      type: patch
+      kind: apps/Deployment
+      name: kafka
+      sets: {spec.replicas: 0}
+    impact: orders the customer was told were placed never reach accounting

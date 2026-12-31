@@ -1,0 +1,57 @@
+# Where every service sends its telemetry. Upstream runs a full observability stack; this one accepts the
+# telemetry and drops it, so the services run as they were built, with no errors about a missing collector.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: {endpoint: 0.0.0.0:4317}
+          http: {endpoint: 0.0.0.0:4318}
+    exporters:
+      nop: {}
+    service:
+      telemetry:
+        metrics: {level: none}
+      pipelines:
+        traces: {receivers: [otlp], exporters: [nop]}
+        metrics: {receivers: [otlp], exporters: [nop]}
+        logs: {receivers: [otlp], exporters: [nop]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+spec:
+  selector: {app.kubernetes.io/name: otel-collector}
+  ports:
+    - {name: grpc, port: 4317}
+    - {name: http, port: 4318}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: otel-collector}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: otel-collector}
+    spec:
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.166.0
+          args: [--config=/conf/config.yaml]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /conf}
+      volumes:
+        - name: config
+          configMap: {name: otel-collector}

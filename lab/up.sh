@@ -62,6 +62,9 @@ fi
 # 3b. The applications under test, before the chart: the chart creates its RBAC in their namespaces.
 kubectl apply -k "$REPO_DIR/lab/apps/boutique"
 kubectl apply -k "$REPO_DIR/lab/apps/bank"
+# otel-demo only as an empty namespace: with the other two, the three applications crowd the machine. Start it
+# with kubectl apply -k lab/apps/otel-demo when it is the one to test.
+kubectl apply -f "$REPO_DIR/lab/apps/otel-demo/namespace.yaml"
 
 # 4. Prometheus (simulates the target's existing monitoring)
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts \

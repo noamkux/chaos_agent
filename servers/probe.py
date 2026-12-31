@@ -40,8 +40,8 @@ def service_url(namespace, service, port):
 
 
 def check_journeys(journeys):
-    """Reject journeys with a step that is not a known method and a path on this service, or that expects
-    anything but a text in the final URL or the body."""
+    """Reject journeys with a step that is not a known method and a path on this service, that has a
+    malformed body, or that expects anything but a text in the final URL or the body."""
     if not journeys:
         raise ToolError("journeys must not be empty")
     for name, steps in journeys.items():
@@ -50,6 +50,8 @@ def check_journeys(journeys):
         for step in steps:
             if step.get("method") not in METHODS or not str(step.get("path", "")).startswith("/"):
                 raise ToolError(f"journey '{name}': every step needs a method and a path starting with /")
+            if step.get("json") is not None and (not isinstance(step["json"], dict) or step.get("form") is not None):
+                raise ToolError(f"journey '{name}': json must be a mapping, in a step with no form")
             expect = step.get("expect")
             if expect is not None and (not isinstance(expect, dict) or not expect or set(expect) - EXPECT_KEYS
                                        or not all(isinstance(v, str) and v for v in expect.values())):

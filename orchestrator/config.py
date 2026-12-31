@@ -106,6 +106,8 @@ def load_target(path):
         for step in steps:
             if step.get("method") not in METHODS or not str(step.get("path", "")).startswith("/"):
                 raise ValueError(f"{path}: journey '{name}': every step needs a method and a path starting with /")
+            if step.get("json") is not None and (not isinstance(step["json"], dict) or step.get("form") is not None):
+                raise ValueError(f"{path}: journey '{name}': json must be a mapping, in a step with no form")
             expect = step.get("expect")
             if expect is not None and (not isinstance(expect, dict) or not expect or set(expect) - EXPECT_KEYS
                                        or not all(isinstance(v, str) and v for v in expect.values())):

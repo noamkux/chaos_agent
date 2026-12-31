@@ -1,0 +1,93 @@
+# OpenTelemetry Demo (the Astronomy Shop) in the lab: the third application, for failures behind a queue.
+# checkout puts every order on Kafka, and accounting and fraud-detection read it from there, so an order can
+# be lost after the customer was told it was placed. No planted weaknesses: this version has a real one
+# (ground_truth.yaml). Do not upgrade it past 3.2.0 without reading that file.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: otel-demo
+resources:
+  - namespace.yaml
+  - otel-collector.yaml
+  - upstream
+
+# Without its load generator, which would be traffic the journeys did not send, and without the parts no
+# journey goes through: the shop's AI assistant and the documentation of the telemetry.
+patches:
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: load-generator
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: load-generator
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: agent
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: agent
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: chatbot
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: chatbot
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mcp
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: mcp
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: telemetry-docs
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: telemetry-docs
+
+# Two replicas of every stateless service, as in lab/apps/bank: with one, deleting a pod is an outage by
+# design, and nothing else is learned. One stays one where it holds state or upstream runs a single one by
+# design: kafka, astronomy-db, valkey-cart, flagd, and the two consumers of the one-partition orders topic.
+replicas:
+  - {name: ad, count: 2}
+  - {name: cart, count: 2}
+  - {name: checkout, count: 2}
+  - {name: currency, count: 2}
+  - {name: email, count: 2}
+  - {name: frontend, count: 2}
+  - {name: frontend-proxy, count: 2}
+  - {name: image-provider, count: 2}
+  - {name: payment, count: 2}
+  - {name: product-catalog, count: 2}
+  - {name: quote, count: 2}
+  - {name: recommendation, count: 2}
+  - {name: shipping, count: 2}

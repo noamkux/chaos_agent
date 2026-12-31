@@ -1,0 +1,11 @@
+# OpenTelemetry Demo 3.2.0, vendored unchanged: the manifests that its Helm chart 0.43.1 renders by default
+# (open-telemetry/opentelemetry-helm-charts at 6351742, charts/opentelemetry-demo/examples/default/rendered).
+# Only the application: its Grafana, Jaeger, Prometheus, OpenSearch and collector are not here.
+# Every change of the lab goes in ../kustomization.yaml, as in lab/apps/boutique.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - serviceaccount.yaml
+  - flagd-config.yaml
+  - posgresql-init-config.yaml
+  - component.yaml

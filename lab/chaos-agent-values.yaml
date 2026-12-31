@@ -10,7 +10,8 @@ servers:
   image:
     tag: dev
   # bank: lab/apps/bank, the second app (APP=bank lab/run-agent.sh).
-  allowedNamespaces: [boutique, bank]
+  # otel-demo: lab/apps/otel-demo, the third (APP=otel-demo lab/run-agent.sh).
+  allowedNamespaces: [boutique, bank, otel-demo]
   levels:
     observe:
       enabled: true

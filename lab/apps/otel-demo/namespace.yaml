@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: otel-demo
+  annotations:
+    # Chaos Mesh injects faults only in namespaces with this annotation (enableFilterNamespace).
+    chaos-mesh.org/inject: enabled

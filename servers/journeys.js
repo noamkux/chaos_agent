@@ -1,7 +1,8 @@
 // Runs every journey at a constant arrival rate, so a slow or stuck system cannot slow the
 // measurement down. The config comes from the JSON file in CONFIG_FILE, written by measure_journeys.
-// A form value written {uuid} is a new random id for every user, for applications that refuse a request
-// id they have seen (an idempotency key).
+// A step sends a form or a JSON body. In a path, a form value or a JSON text, {uuid} is a new random id every
+// time, for applications that refuse a request id they have seen (an idempotency key), and {user} is one
+// random id for the whole visit, for applications where the browser says who it is.
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
@@ -36,12 +37,27 @@ function randomId() {
     });
 }
 
+// A value of the config with its ids filled in, whatever its shape.
+function fill(value, user) {
+    if (typeof value === 'string') {
+        return value.replace(/{uuid}/g, randomId).replace(/{user}/g, user);
+    }
+    if (Array.isArray(value)) {
+        return value.map((item) => fill(item, user));
+    }
+    if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item, user)]));
+    }
+    return value;
+}
+
 export function run() {
     const name = __ENV.JOURNEY;
     const started = Date.now();
     // The second in which this user arrived, counted from the start of the measurement.
     const second = String(Math.floor((started - exec.scenario.startTime) / 1000));
     const jar = new http.CookieJar();
+    const user = randomId();
     let error = null;
     for (const step of config.journeys[name]) {
         const expect = step.expect || {};
@@ -50,9 +66,12 @@ export function run() {
         if (expect.body_contains || expect.body_excludes) {
             params.responseType = 'text';
         }
-        const form = step.form ? Object.fromEntries(Object.entries(step.form).map(
-            ([key, value]) => [key, value === '{uuid}' ? randomId() : value])) : null;
-        const res = http.request(step.method, config.base_url + step.path, form, params);
+        let body = step.form ? fill(step.form, user) : null;
+        if (step.json) {
+            body = JSON.stringify(fill(step.json, user));
+            params.headers = { 'Content-Type': 'application/json' };
+        }
+        const res = http.request(step.method, config.base_url + fill(step.path, user), body, params);
         if (res.status === 0) {
             error = res.error_code === 1050 ? 'timeout' : `network error ${res.error_code}`;
             break;

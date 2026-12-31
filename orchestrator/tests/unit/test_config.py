@@ -139,6 +139,7 @@ def test_malformed_measurement_is_refused(tmp_path, measurement, message):
     ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "/", "expect": {"status": 200}}]}]}, "expect"),
     ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "/", "expect": {"url_contains": ""}}]}]}, "expect"),
     ({"journeys": [{"name": "a", "steps": [{"method": "GET", "path": "/", "expect": "/home"}]}]}, "expect"),
+    ({"journeys": [{"name": "a", "steps": [{"method": "POST", "path": "/", "json": ["a"]}]}]}, "json must be a mapping"),
 ])
 def test_malformed_target_is_refused(tmp_path, change, message):
     with pytest.raises(ValueError, match=message):

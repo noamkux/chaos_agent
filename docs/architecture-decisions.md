@@ -76,6 +76,7 @@ A record is never deleted. When a decision changes, a new record supersedes it, 
 | [0042](#adr-0042) | Two plain HTTP servers instead of three MCP servers: cluster-api and load-runner | Accepted |
 | [0043](#adr-0043) | Load experiments raise every journey together in steps, and are judged against the peak the application team expects | Accepted |
 | [0044](#adr-0044) | The company's documents are cloned from Git at the start of every run, and are claims to test | Accepted |
+| [0045](#adr-0045) | The OpenTelemetry Demo is the third lab application, and journeys can send JSON and stay one user | Accepted |
 
 
 ---
@@ -1867,6 +1868,38 @@ The agent remembers only its own runs. Teams already have documents, and those s
 - `charts/chaos-agent/files/clone-docs.sh`, `templates/orchestrator.yaml`, `orchestrator.docs` in `values.yaml`.
 - `orchestrator/agent/documents.py`: `read_documents`, `redact`, `sections`, `store`, `refresh`; `knowledge.py`: `search`; `loop.py`: `DOCUMENTS_SECTION`.
 - `lab/apps/boutique/docs/`; `claims` in its `ground_truth.yaml`; `eval/score.py`: `score_claims`.
+
+
+---
+
+<a id="adr-0045"></a>
+
+## ADR-0045: The OpenTelemetry Demo is the third lab application, and journeys can send JSON and stay one user
+
+**Status:** Accepted, 2026-12-31
+**Related:** ADR-0021 (k6 journeys), ADR-0032 (the eval)
+
+### Context
+Both lab applications answer a user only after the work is done, so a failure always reaches a journey. Many real systems put the work on a queue and answer first. The agent had never met one.
+
+### Options
+1. **Train Ticket:** about 40 services, more than the lab machine holds.
+2. **A real product, such as GitLab:** heavy, and no answer key.
+3. **The OpenTelemetry Demo:** Kafka between checkout and accounting, fits the machine, maintained, and used by research on agents for operations.
+
+### Decision
+- **Option 3, at 3.2.0,** the last release before the project fixed a weakness of its own: after Kafka was away, orders reported as placed never reach accounting. Nobody planted it, and the fixed version will be the control.
+- **Without its load generator, observability stack and AI assistant,** and with a collector that drops the telemetry. Two replicas of every stateless service.
+- **Not started by `lab/up.sh`:** the three applications together crowd the machine.
+- **Journeys can send a JSON body** (`json`, instead of `form`), and `{user}` is one id for a whole visit, beside `{uuid}`, a new one every time. Both work in paths and nested values.
+
+### Consequences
+- **Gains:** any application with a JSON API can be tested, not only ones with forms.
+- **Trade-offs:** the steady state and the peak in its `target.yaml` are estimates until it runs.
+- **Not solved:** the agent sees only what a journey sees, so it cannot find the lost orders. That needs a check that the work was done, not only answered.
+
+### In the code
+- `lab/apps/otel-demo/`; `servers/journeys.js`: `fill`; `check_journeys` in `servers/probe.py`, `load_target` in `orchestrator/config.py`.
 
 
 ---
